@@ -1,70 +1,14 @@
-// The jury: nine judges with live sliders, exactly as the Paris 2024 format —
-// each judge's slider drifts in real time toward whichever breaker is winning,
-// and at the end of a round each judge casts one vote. Rival rounds are simulated
-// from profiles, because only the Australian is on the court.
-export interface RivalProfile {
-  name: string;
-  noc: string;
-  flag: string;
-  tech: number;
-  exec: number;
-  musicality: number;
-  vocab: number;
-  orig: number;
-  moves: number; // moves landed in a round
-  falls: number;
-  signature: string; // what the commentary would say
-}
+// The jury: nine judges with live sliders. Each slider drifts in real time
+// toward whichever side of the bar the court is on; at the buzzer the desk
+// speaks — the reviews live in reviews.ts.
 
-export const RIVALS: RivalProfile[] = [
-  {
-    name: 'Logistx',
-    noc: 'USA',
-    flag: '🇺🇸',
-    tech: 0.92,
-    exec: 0.9,
-    musicality: 0.82,
-    vocab: 0.85,
-    orig: 0.45,
-    moves: 9,
-    falls: 0,
-    signature: 'six-step into windmills, clean every time',
-  },
-  {
-    name: 'Syssy',
-    noc: 'FRA',
-    flag: '🇫🇷',
-    tech: 0.88,
-    exec: 0.92,
-    musicality: 0.9,
-    vocab: 0.8,
-    orig: 0.5,
-    moves: 8,
-    falls: 0,
-    signature: 'sixteen years old and entirely at ease',
-  },
-  {
-    name: 'Nicka',
-    noc: 'LTU',
-    flag: '🇱🇹',
-    tech: 0.9,
-    exec: 0.88,
-    musicality: 0.84,
-    vocab: 0.82,
-    orig: 0.55,
-    moves: 9,
-    falls: 1,
-    signature: 'flares and freezes, the medal favourite',
-  },
-];
-
-export interface PlayerRoundPerf {
+export interface PlayerPerf {
   moves: { id: number; onBeat: boolean; failed: boolean }[];
   distinct: Set<number>;
   falls: number;
 }
 
-export const emptyPerf = (): PlayerRoundPerf => ({ moves: [], distinct: new Set(), falls: 0 });
+export const emptyPerf = (): PlayerPerf => ({ moves: [], distinct: new Set(), falls: 0 });
 
 /** Weighted impression 0..1 across the five official criteria. */
 export function impression(p: {
@@ -79,7 +23,7 @@ export function impression(p: {
   );
 }
 
-export function playerImpression(perf: PlayerRoundPerf): number {
+export function playerImpression(perf: PlayerPerf): number {
   const n = perf.moves.length;
   if (n === 0) return 0.12; // standing there is not a routine
   let tech = 0;
@@ -128,9 +72,9 @@ export class Jury {
     this.leans.fill(0);
   }
 
-  /** Drift every slider toward whoever is currently ahead. */
-  update(dt: number, playerImp: number, rivalImp: number) {
-    const diff = playerImp - rivalImp;
+  /** Drift every slider toward whichever side of the bar the court is on. */
+  update(dt: number, playerImp: number, barImp: number) {
+    const diff = playerImp - barImp;
     for (let i = 0; i < 9; i++) {
       const b = this.biases[i] ?? 1;
       const jitter = (Math.random() - 0.5) * 0.02;
@@ -139,8 +83,4 @@ export class Jury {
     }
   }
 
-  /** One vote per judge at the end of a round. */
-  votes(): number[] {
-    return this.leans.map((l) => (l > 0.06 ? 1 : l < -0.06 ? -1 : 0));
-  }
 }

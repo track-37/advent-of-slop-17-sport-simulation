@@ -1,11 +1,10 @@
-// The broadcast layer: match card, live jury sliders, nameplates, the centre
-// cards (title, round intro, verdict, result) and the custom keypad that pops up
-// on touch devices. Straight-faced typography throughout — the humour is the sim.
+// The broadcast layer: match card, live jury sliders, the centre cards (title,
+// intro, the judges' reviews) and the custom keypad that pops up on touch
+// devices. Straight-faced typography throughout — the humour is the sim.
 import { MOVES } from './moves';
 import type { Battle, Phase } from './battle';
-import { ROUND_LENGTH } from './battle';
-import { RIVALS } from './judges';
-import type { RivalProfile } from './judges';
+import { EVENT_SECONDS } from './battle';
+import type { Review } from './reviews';
 
 const css = `
   .hud { position: fixed; inset: 0; pointer-events: none; z-index: 10; font-family: system-ui, sans-serif; }
@@ -19,7 +18,6 @@ const css = `
   .match-card .vs .you { color: #ffd75e; }
   .match-card .meta { display: flex; align-items: center; gap: 10px; font: 500 11px/1 system-ui; color: #b9b6da; }
   .match-card .timer { font: 700 20px/1 ui-monospace, monospace; color: #eceaf4; min-width: 44px; }
-  .match-card .rnd { font: 600 10px/1 system-ui; letter-spacing: 0.08em; color: #b9b6da; }
   .beat-dot { width: 8px; height: 8px; border-radius: 50%; background: #b9b6da; transform: scale(1); }
   .jury-strip {
     position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: none; gap: 5px;
@@ -48,14 +46,12 @@ const css = `
     font: 700 14px/1 system-ui; padding: 12px 22px; letter-spacing: 0.04em;
   }
   .card button.go:active { transform: translateY(1px); }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin: 12px 0 4px; }
-  .chips .chip {
-    min-width: 74px; padding: 7px 8px; border-radius: 6px; background: rgba(255,255,255,0.08);
-    font: 700 10px/1.2 system-ui; letter-spacing: 0.06em; color: #8f8bb0; transition: all 0.25s;
-  }
-  .chips .chip.you { background: rgba(242, 194, 48, 0.2); color: #ffd75e; }
-  .chips .chip.rival { background: rgba(122, 122, 140, 0.35); color: #d5d3e0; }
-  .scoreline { font: 700 15px/1.3 system-ui; color: #eceaf4; margin-top: 6px; }
+  .revs { display: flex; flex-direction: column; gap: 9px; margin: 12px 0 4px; text-align: left; }
+  .rev { margin: 0; font: 400 13px/1.5 system-ui; color: #d9d6e6; }
+  .rev b { font-weight: 700; color: #8886a0; margin-right: 7px; }
+  .rev.pos b { color: #ffd75e; }
+  .rev.baffled b { color: #9fd0ff; }
+  .rev.dry b { color: #b9b6da; }
   .stats { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 12px; }
   .stats .st { background: rgba(255,255,255,0.06); border-radius: 8px; padding: 8px 12px; min-width: 84px; }
   .stats .st b { display: block; font: 800 18px/1.1 system-ui; color: #ffd75e; }
@@ -112,16 +108,14 @@ export class UI {
   private legend: HTMLDivElement;
   private vsEl: HTMLSpanElement;
   private timerEl: HTMLSpanElement;
-  private rndEl: HTMLSpanElement;
   private beatEl: HTMLDivElement;
-  private chipsEl: HTMLDivElement | null = null;
+  private revsEl: HTMLDivElement | null = null;
   private coarse: boolean;
 
   onStart: (() => void) | null = null;
   onKey: ((n: number) => void) | null = null;
-  onBeginRound: (() => void) | null = null;
-  onAdvance: (() => void) | null = null;
-  onAfterResult: ((next: 'rival' | 'restart') => void) | null = null;
+  onBegin: (() => void) | null = null;
+  onRestart: (() => void) | null = null;
 
   constructor(app: HTMLElement) {
     const style = document.createElement('style');
@@ -137,11 +131,10 @@ export class UI {
     this.matchCard = document.createElement('div');
     this.matchCard.className = 'match-card panel';
     this.matchCard.innerHTML = `<div class="vs"></div>
-      <div class="meta"><span class="timer"></span><span class="beat-dot"></span><span class="rnd"></span></div>`;
+      <div class="meta"><span class="timer"></span><span class="beat-dot"></span></div>`;
     this.root.append(this.matchCard);
     this.vsEl = this.matchCard.querySelector('.vs') as HTMLSpanElement;
     this.timerEl = this.matchCard.querySelector('.timer') as HTMLSpanElement;
-    this.rndEl = this.matchCard.querySelector('.rnd') as HTMLSpanElement;
 
     this.juryStrip = document.createElement('div');
     this.juryStrip.className = 'jury-strip panel';
@@ -214,7 +207,7 @@ export class UI {
   }
 
   setPhase(p: Phase, battle: Battle) {
-    const inMatch = p === 'intro' || p === 'dance' || p === 'verdict';
+    const inMatch = p === 'intro' || p === 'dance';
     this.matchCard.style.display = inMatch ? 'flex' : 'none';
     this.juryStrip.style.display = p === 'dance' ? 'flex' : 'none';
     this.legend.style.display = p === 'dance' ? 'flex' : 'none';
@@ -224,7 +217,7 @@ export class UI {
     const card = document.createElement('div');
     card.className = 'card';
     this.cardWrap.replaceChildren(card);
-    this.chipsEl = null;
+    this.revsEl = null;
 
     if (p === 'title') {
       card.innerHTML = `
@@ -239,79 +232,54 @@ export class UI {
       card.querySelector('button')?.addEventListener('click', () => this.onStart?.());
     } else if (p === 'intro') {
       card.innerHTML = `
-        <div class="kicker">Olympic debut · B-girls · one round decides all</div>
-        <h2>One round — 60 seconds. One and done.</h2>
-        <p class="scoreline">Raygun <span class="you">🇦🇺</span> vs the field
-          ${RIVALS.map((r) => `${r.name} ${r.flag}`).join(' · ')}</p>
-        <p>The three rivals dance the same round off-court and are scored from their
-        profiles; the nine judges watch yours live. At the buzzer: one vote per
-        judge, one placing.</p>
+        <div class="kicker">Olympic debut · B-girls · Place de la Concorde</div>
+        <h2>Sixty seconds. Nine judges. That is it.</h2>
+        <p>You choose every move on the keypad, 1–9. The judges watch live and
+        their sliders lean whichever way the court goes. At the buzzer they give
+        their reviews: mixed, funny, and never mean.</p>
         <button class="go" type="button">Take the floor</button>`;
       this.cardWrap.style.display = 'flex';
-      card.querySelector('button')?.addEventListener('click', () => this.onBeginRound?.());
-    } else if (p === 'verdict') {
-      const leader = battle.field[0];
+      card.querySelector('button')?.addEventListener('click', () => this.onBegin?.());
+    } else if (p === 'reviews') {
       card.innerHTML = `
-        <div class="kicker">Verdict · the only round</div>
-        <div class="chips"></div>
-        <p class="scoreline">Raygun ${battle.roundVotes.filter((v) => v === 1).length} —
-          ${leader?.name ?? 'the field'} ${battle.roundVotes.filter((v) => v === -1).length}</p>
-        <button class="go" type="button">See the placing</button>`;
-      this.cardWrap.style.display = 'flex';
-      this.chipsEl = card.querySelector('.chips');
-      card.querySelector('button')?.addEventListener('click', () => this.onAdvance?.());
-    } else if (p === 'result') {
-      const won = battle.place === 1;
-      const podium = ['gold', 'silver', 'bronze', 'and last place'];
-      const quotes = won
-        ? ['An upset nobody planned for, in either direction.',
-           'The head judge’s defence of originality, suddenly very relevant.']
-        : ['“Don’t be afraid to be different, go out there and represent yourself.”',
-           'The head judge later praised the kangaroo hop for its originality.'];
-      card.innerHTML = `
-        <div class="kicker">Final placing · one round, one and done</div>
-        <h2>${ordinal(battle.place)} of ${battle.field.length} — ${podium[battle.place - 1] ?? ''}</h2>
-        <p>${battle.field
-          .map((f, i) => `${i + 1}. ${f.name} ${f.flag}`)
-          .join(' · ')}</p>
-        <p class="quote">${quotes[won ? 0 : Math.floor(Math.random() * 2)]}</p>
+        <div class="kicker">The verdict · mixed, funny, and never mean</div>
+        <div class="revs"></div>
         ${statsHtml(battle)}
         <button class="go" type="button">Dance again</button>`;
       this.cardWrap.style.display = 'flex';
-      card.querySelector('button')?.addEventListener('click', () => this.onAfterResult?.('restart'));
+      this.revsEl = card.querySelector('.revs');
+      card.querySelector('button')?.addEventListener('click', () => this.onRestart?.());
     } else {
       this.cardWrap.style.display = 'none';
     }
   }
 
-  revealVotes(votes: number[], rivalName: string) {
-    if (this.chipsEl === null) return;
-    this.chipsEl.replaceChildren();
-    const chips = votes.map((v) => {
-      const c = document.createElement('div');
-      c.className = 'chip';
-      c.textContent = '?';
-      this.chipsEl?.append(c);
-      return c;
+  /** The five reviews land one at a time, like the desk reading them out. */
+  revealReviews(reviews: Review[]) {
+    if (this.revsEl === null) return;
+    this.revsEl.replaceChildren();
+    const els = reviews.map(() => {
+      const p = document.createElement('p');
+      p.className = 'rev';
+      p.innerHTML = '<b>J·</b> <i>…</i>';
+      this.revsEl?.append(p);
+      return p;
     });
-    votes.forEach((v, i) => {
+    reviews.forEach((r, i) => {
       window.setTimeout(() => {
-        const c = chips[i];
-        if (c === undefined) return;
-        c.textContent = v === 1 ? 'RAYGUN' : v === -1 ? rivalName.toUpperCase() : '—';
-        if (v !== 0) c.classList.add(v === 1 ? 'you' : 'rival');
-      }, 350 + i * 260);
+        const el = els[i];
+        if (el === undefined) return;
+        el.className = `rev ${r.tone}`;
+        el.innerHTML = `<b>J${r.judge}</b> “${r.text}”`;
+      }, 500 + i * 750);
     });
   }
 
   updateHud(battle: Battle, beatPhase: number) {
     if (battle.phase !== 'dance') return;
-    this.vsEl.innerHTML = `<span class="you">RAYGUN 🇦🇺</span> vs the field ${RIVALS.map(
-      (r) => r.flag,
-    ).join('')}`;
-    const left = Math.max(0, Math.ceil(ROUND_LENGTH - battle.roundClock));
+    this.vsEl.innerHTML = `<span class="you">RAYGUN 🇦🇺</span> · PARIS 2024`;
+    const left = Math.max(0, Math.ceil(EVENT_SECONDS - battle.clock));
     this.timerEl.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
-    this.rndEl.textContent = 'ONE ROUND · ONE AND DONE';
     this.beatEl.style.transform = `scale(${1 + Math.max(0, 1 - beatPhase * 3) * 0.9})`;
     const cols = this.juryStrip.querySelectorAll('.col .dot');
     cols.forEach((el, i) => {
@@ -332,20 +300,13 @@ export class UI {
   }
 }
 
-function ordinal(n: number): string {
-  const s = ['th', 'st', 'nd', 'rd'];
-  const v = n % 100;
-  return `${n}${s[(v - 20) % 10] ?? s[v] ?? s[0]}`;
-}
-
 function statsHtml(battle: Battle): string {
   const pct = battle.totals.attempts === 0 ? 0 : Math.round((battle.totals.onBeat / battle.totals.attempts) * 100);
   return `<div class="stats">
     <div class="st"><b>${battle.totals.moves}</b><span>moves</span></div>
     <div class="st"><b>${battle.totals.falls}</b><span>falls</span></div>
     <div class="st"><b>${pct}%</b><span>on beat</span></div>
-    <div class="st"><b>${battle.totals.votes}</b><span>votes</span></div>
+    <div class="st"><b>9</b><span>judges</span></div>
   </div>`;
 }
 
-export type { RivalProfile };

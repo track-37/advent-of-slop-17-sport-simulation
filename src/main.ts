@@ -115,30 +115,28 @@ battle.onPhase = (p) => {
     audio.startCrowd();
     audio.startMusic();
     audio.duckMusic(1);
-  } else if (p === 'verdict') {
+  } else if (p === 'reviews') {
     audio.buzzer();
     audio.duckMusic(0.35);
-  } else if (p === 'result') {
     audio.stopMusic();
   }
 };
-battle.onVerdict = (votes) => {
-  const p = votes.filter((v) => v === 1).length;
-  const r = votes.filter((v) => v === -1).length;
-  ui.revealVotes(votes, battle.field[0]?.name ?? 'the field');
-  audio.sting(p >= r);
-  if (p > r) {
+battle.onReviews = (revs) => {
+  ui.revealReviews(revs);
+  // the desk laughed with her more than once: the crowd follows
+  const warm = revs.filter((r) => r.tone === 'pos').length;
+  audio.sting(warm >= 2);
+  if (warm >= 2) {
     audio.cheer();
-    arena.cheer(0.7);
+    arena.cheer(0.6);
   }
 };
 ui.onStart = () => {
   audio.wake();
-  battle.beginMatch(0);
+  battle.beginMatch();
 };
-ui.onBeginRound = () => battle.beginRound();
-ui.onAdvance = () => battle.advance();
-ui.onAfterResult = (next) => battle.afterResult(next);
+ui.onBegin = () => battle.begin();
+ui.onRestart = () => battle.restart();
 ui.setPhase('title', battle);
 title.style.display = 'block';
 
@@ -206,9 +204,8 @@ requestAnimationFrame(frame);
     falls: fallCount,
     pHeadY: playerRag.parts[0]?.pos.y ?? -1,
     pWristY: playerRag.parts[7]?.pos.y ?? -1,
-    place: battle.place,
-    clock: battle.roundClock,
-    votes: battle.roundVotes,
+    reviews: battle.reviews.length,
+    clock: battle.clock,
     pelvis: playerRag.parts[2]?.pos.toArray(),
     beat: beatInfo().beat,
     lastFrameError: (window as unknown as Record<string, unknown>).lastFrameError ?? null,
@@ -221,6 +218,6 @@ requestAnimationFrame(frame);
     arena.camera.lookAt(tx, ty, tz);
   },
   skipRound: () => {
-    battle.roundClock = 59.5;
+    battle.clock = 59.5;
   },
 };

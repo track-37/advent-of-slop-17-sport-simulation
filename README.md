@@ -8,10 +8,10 @@ made her debut in it.
 One dancer on the court: the Australian, in the green-and-gold team tracksuit and cap,
 performing in front of the nine-judge panel. You choose every move on the keypad,
 **1–9** (physical keys on desktop, a custom pop-up keypad on touch). Three 60-second
-one 60-second round decides everything — one and done. The nine judge sliders drift in
-real time and cast one vote each at the buzzer; Logistx, Syssy and Nicka dance the same
-round off-court, simulated from their profiles, and she is placed against them. Only the
-Australian is on the court.
+one 60-second performance, then the desk speaks: five reviews, mixed, funny, and
+never mean. No rivals, no scorecard war — the nine judge sliders drift live with the
+court, and at the buzzer the reviews land one at a time, picked against what actually
+happened out there.
 
 The moves are hers, by name: kangaroo hop, the sprinkler, spin into fall, high kick,
 star jump, dramatic pose (the silhouette her legal team tried to trademark), headstand
@@ -31,8 +31,9 @@ Beasts style — until she gets up, because she always got up.
 - `src/dancer.ts`: idle, snap→act→carry move playback, ballistic flight, collapse and recovery.
 - `src/moves.ts`: the nine-move repertoire as impulse moves — snap poses, impulse and
   force scripts, finish launches; judging profiles per move.
-- `src/battle.ts`, `src/judges.ts`: the single round, the five official criteria, the
-  jury and the final placing against the simulated field.
+- `src/battle.ts`, `src/judges.ts`: the sixty-second event, the five official criteria,
+  the live jury sliders.
+- `src/reviews.ts`: the judges' buzzer reviews — mixed, funny, never mean.
 - `src/arena.ts`: the venue — grey court, lavender floor graphics, violet judges' desk.
 - `src/audio.ts`: all-synth 100 BPM breakbeat, crowd bed and SFX. No samples.
 - `src/ui.ts`: broadcast HUD and the mobile keypad.
@@ -57,8 +58,8 @@ the page is an original recreation:
 ## How it was made
 
 - Model: Qwen4 35B A3B (Basalt NVFP4), agent: OpenCode.
-- Tokens for the day-17 session at the round-6 push:
-  1,104,214 in / 315,924 out / 5,317 reasoning / 71,851,874 cache-read.
+- Tokens for the day-17 session at the round-7 push:
+  1,113,718 in / 344,687 out / 5,317 reasoning / 78,299,499 cache-read.
 - Rendering: three.js r187, one scene, ACES tone mapping, two shadow-casting spots.
 - Physics: hand-rolled verlet stack at 120 Hz substeps (particles, distance and
   joint-range constraints, PD muscles per joint) — no physics engine, so the muscle
