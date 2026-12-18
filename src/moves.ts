@@ -23,6 +23,7 @@ export interface MoveDef {
   inverted?: boolean; // pose is head-down: floor detection watches the pelvis only
   rootYOff?: number; // extra root offset during snap+act (e.g. headstand)
   planted?: boolean; // feet stick during the snap (not the act)
+  limp?: boolean; // pure ragdoll act: no pose muscles while the act runs
   actStiff?: number; // pose stiffness during the act (default 2.5; low = loose)
   carryHold?: number; // seconds into the carry before the pose eases to standing
   balance?: number; // upright-spring strength during snap+act
@@ -176,34 +177,34 @@ const spinIntoFall: MoveDef = {
 const highKick: MoveDef = {
   id: 4,
   name: 'High Kick',
-  blurb: 'Chamber, then the leg keeps going — and the torso answers it.',
+  blurb: 'Chamber, then the leg keeps going — above the head, and the torso answers it.',
   snap: 0.16,
-  act: 0.25,
+  act: 0.35,
   planted: true,
-  balance: 0.8,
+  balance: 0.7,
   pose: mk([
-    [0, 0.64, 0.03],
-    [0, 0.44, -0.04],
+    [0, 0.64, -0.02], // head
+    [0, 0.44, -0.06], // chest leaning back a little
     [0, 0, 0],
     [-0.17, 0.38, 0],
     [0.17, 0.38, 0],
-    [-0.3, 0.4, -0.04], // arms out for balance
-    [0.26, 0.24, -0.08],
-    [-0.4, 0.44, -0.1],
-    [0.34, 0.16, -0.16],
-    [-0.1, -0.4, 0.02],
-    [0.12, 0.0, 0.25], // chambered knee
+    [-0.32, 0.44, -0.06], // arms out for balance
+    [0.28, 0.5, -0.1],
+    [-0.42, 0.5, -0.12],
+    [0.36, 0.62, -0.14], // kicking-side arm lifted
+    [-0.1, -0.42, 0.02], // support leg straight
+    [0.12, 0.35, 0.18], // kicking knee driven up
     [-0.11, -0.78, 0],
-    [0.12, -0.35, 0.3],
+    [0.13, 0.72, 0.22], // kicking ankle over head height
   ]),
   impulse: (rag, dt, aux) => {
     // directions in body space: forward = (sin yaw, cos yaw); a world-space
     // push would drift her backwards whenever she faced another way
     const s = Math.sin(aux.yaw);
     const c = Math.cos(aux.yaw);
-    rag.addVelocity(12, 1.8 * s, 2.6, 1.8 * c, dt); // kicking ankle
-    rag.addVelocity(10, 1.2 * s, 1.8, 1.2 * c, dt); // kicking knee
-    rag.addVelocity(1, -0.7 * s, 0, -0.7 * c, dt); // torso answers
+    rag.addVelocity(12, 0.6 * s, 3.6, 0.6 * c, dt); // kicking ankle, up and over
+    rag.addVelocity(10, 0.5 * s, 2.6, 0.5 * c, dt); // kicking knee
+    rag.addVelocity(1, -0.5 * s, 0, -0.5 * c, dt); // torso answers
   },
   tech: 0.3,
   exec: 0.25,
@@ -361,10 +362,11 @@ const slowTurn: MoveDef = {
 const tantrumFlail: MoveDef = {
   id: 9,
   name: 'Tantrum Flail',
-  blurb: 'Everything at once, at the wrong tempo. The crowd loves it; the balance usually does not survive.',
+  blurb:
+    'Everything at once, at the wrong tempo — then the muscles let go and she is pure ragdoll. She always gets up.',
   snap: 0.12,
-  act: 0.7,
-  balance: 0.7,
+  act: 1.1,
+  limp: true,
   pose: mk([
     [0, 0.64, 0.03],
     [0, 0.44, 0.02],
@@ -380,22 +382,11 @@ const tantrumFlail: MoveDef = {
     [-0.13, -0.7, 0.06],
     [0.13, -0.7, 0.06],
   ]),
-  impulse: (rag, dt, aux) => {
-    const s = aux.seed;
-    rag.addVelocity(7, -1.5 * Math.sin(s * 3), 1.4, 1.2 * Math.cos(s), dt);
-    rag.addVelocity(8, 1.5 * Math.cos(s * 5), 1.4, -1.2 * Math.sin(s), dt);
-    rag.addVelocity(11, -1.2 * Math.sin(s * 7), 1.0, 0, dt);
-    rag.addVelocity(12, 1.2 * Math.sin(s * 11), 1.0, 0, dt);
-    rag.addVelocity(0, 0.6 * Math.sin(s * 13), 0.8, 0, dt);
-  },
-  forces: (t, _dt, rag, aux) => {
+  impulse: (rag, _dt, aux) => {
     void _dt;
+    // the act IS the collapse: muscles off, gravity on, one shove to flop
     const s = aux.seed;
-    rag.addForce(7, 6 * Math.sin(t * 9.1 + s), 5 * Math.sin(t * 12.7), 0);
-    rag.addForce(8, 6 * Math.sin(t * 10.3 + s + 2), 5 * Math.sin(t * 8.9 + 1), 0);
-    rag.addForce(1, 3 * Math.sin(t * 5.9 + s), 0, 2 * Math.cos(t * 7.7));
-    rag.addForce(11, 3 * Math.sin(t * 6.7), 0, 0);
-    rag.addForce(12, 3 * Math.sin(t * 7.3 + 1), 0, 0);
+    rag.collapse(new THREE.Vector3(0.7 * Math.sin(s * 7), 0.8, 0.7 * Math.cos(s * 11)));
   },
   tech: 0.05,
   exec: 0.05,

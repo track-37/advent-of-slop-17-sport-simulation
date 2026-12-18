@@ -58,8 +58,8 @@ the page is an original recreation:
 ## How it was made
 
 - Model: Qwen4 35B A3B (Basalt NVFP4), agent: OpenCode.
-- Tokens for the day-17 session at the round-7 push:
-  1,113,718 in / 344,687 out / 5,317 reasoning / 78,299,499 cache-read.
+- Tokens for the day-17 session at the round-8 push:
+  1,121,107 in / 364,158 out / 5,317 reasoning / 83,561,493 cache-read.
 - Rendering: three.js r187, one scene, ACES tone mapping, two shadow-casting spots.
 - Physics: hand-rolled verlet stack at 120 Hz substeps (particles, distance and
   joint-range constraints, PD muscles per joint) — no physics engine, so the muscle

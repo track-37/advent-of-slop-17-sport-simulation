@@ -199,13 +199,16 @@ export class Dancer {
     // fighting the flight ate ~60% of every jump; landing re-engages them.
     const pelvis = r.parts[P.PELVIS];
     const flying = move.airborne === true && !inSnap && pelvis !== undefined && pelvis.pos.y > 0.6;
+    // limp acts: the snap winds up, then the muscles let go and the body is
+    // pure ragdoll until the flop plays out and she gets up
+    const limp = move.limp === true && !inSnap;
     const rootY = HIP_Y + (move.rootYOff ?? 0);
     const blend = inCarry
       ? Math.min(1, Math.max(0, t - actEnd - (move.carryHold ?? 0)) / 0.4)
       : 0;
 
-    if (flying) {
-      r.beginFrame(); // clear the muscle pool: pure verlet flight
+    if (flying || limp) {
+      r.beginFrame(); // no pose muscles: pure verlet flight, or pure ragdoll
     } else {
       // pose: the snap pose, easing into standing through the carry
       const pose = this.pose;
@@ -238,10 +241,10 @@ export class Dancer {
       const kdScale = inSnap ? 1 : inAct ? 0.35 : 0.6;
       this.applyPose(rootY, this.yaw, mult, false, kdScale, legScale);
     }
-    r.planted = (move.planted ?? false) && !inAct && !flying;
+    r.planted = (move.planted ?? false) && !inAct && !flying && !limp;
     const balSnap = move.balance ?? 1;
     const balCarry = move.carryBalance ?? 1;
-    r.balance = inCarry ? balSnap + (balCarry - balSnap) * blend : balSnap;
+    r.balance = limp ? 0 : inCarry ? balSnap + (balCarry - balSnap) * blend : balSnap;
     r.lean = 0;
 
     // impulse once at the act boundary, forces per substep inside it
@@ -255,10 +258,22 @@ export class Dancer {
       move.finish?.(r, dt, this.aux());
     }
 
-    // floored by the move's own momentum? (inverted moves judge on the pelvis)
+    // the flop is the act: once it has played out, she gets up, as always
+    if (move.limp === true && t >= actEnd + 0.5) {
+      const m = this.move;
+      this.move = null;
+      this.state = 'rise';
+      this.riseClock = 0;
+      r.recover();
+      if (m !== null) this.onMoveEnd?.(m, false);
+      return;
+    }
+
+    // floored by the move's own momentum? (inverted moves judge on the pelvis;
+    // limp acts are down on purpose, so the floor check is theirs to skip)
     // floorGrace: a press from the floor scrambles her up — do not re-fall mid-scramble
     this.floorGrace = Math.max(0, this.floorGrace - dt);
-    if (this.floorGrace <= 0 && t > snapEnd * 0.6 && this.isFloored(move)) {
+    if (move.limp !== true && this.floorGrace <= 0 && t > snapEnd * 0.6 && this.isFloored(move)) {
       const m = this.move;
       this.move = null;
       this.state = 'fallen';
