@@ -117,8 +117,8 @@ export class Ragdoll {
     // offsets in root space (x right, y up, z forward), mirrored for L/R where x<0 is left
     const def: [number, number, number, number, number][] = [
       // x, y (above hip), z, invMass, radius
-      [0, 0.72, 0.03, 1.6, 0.1], // HEAD
-      [0, 0.42, 0.02, 1.1, 0.13], // CHEST
+      [0, 0.64, 0.03, 1.6, 0.1], // HEAD
+      [0, 0.44, 0.02, 1.1, 0.13], // CHEST
       [0, 0, 0, 1.0, 0.13], // PELVIS
       [-0.17, 0.38, 0, 1.4, 0.06], // SHOULDER_L
       [0.17, 0.38, 0, 1.4, 0.06], // SHOULDER_R
@@ -184,8 +184,8 @@ export class Ragdoll {
   static standingPose(): Record<number, THREE.Vector3> {
     const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
     return {
-      [P.HEAD]: v(0, 0.72, 0.03),
-      [P.CHEST]: v(0, 0.42, 0.02),
+      [P.HEAD]: v(0, 0.64, 0.03),
+      [P.CHEST]: v(0, 0.44, 0.02),
       [P.PELVIS]: v(0, 0, 0),
       [P.SHOULDER_L]: v(-0.17, 0.38, 0),
       [P.SHOULDER_R]: v(0.17, 0.38, 0),
@@ -265,9 +265,9 @@ export class Ragdoll {
         const cosY = Math.cos(this.yaw);
         const sinY = Math.sin(this.yaw);
         // upright target: above the pelvis, tilted by lean in the facing plane
-        const tx = pelvis.pos.x + leanSin * sinY * 0.42;
-        const ty = pelvis.pos.y + Math.cos(this.lean) * 0.42;
-        const tz = pelvis.pos.z + leanSin * cosY * 0.42;
+        const tx = pelvis.pos.x + leanSin * sinY * 0.44;
+        const ty = pelvis.pos.y + Math.cos(this.lean) * 0.44;
+        const tz = pelvis.pos.z + leanSin * cosY * 0.44;
         const cvx = (chest.pos.x - chest.prev.x) / dt;
         const cvy = (chest.pos.y - chest.prev.y) / dt;
         const cvz = (chest.pos.z - chest.prev.z) / dt;
@@ -286,9 +286,9 @@ export class Ragdoll {
         // head stays over the chest, loosely
         const head = this.parts[P.HEAD];
         if (head) {
-          const hx = chest.pos.x + leanSin * sinY * 0.3;
-          const hy = chest.pos.y + 0.3;
-          const hz = chest.pos.z + leanSin * cosY * 0.3;
+          const hx = chest.pos.x + leanSin * sinY * 0.2;
+          const hy = chest.pos.y + 0.2;
+          const hz = chest.pos.z + leanSin * cosY * 0.2;
           head.acc.x += 90 * (hx - head.pos.x) - 8 * ((head.pos.x - head.prev.x) / dt);
           head.acc.y += 90 * (hy - head.pos.y) - 8 * ((head.pos.y - head.prev.y) / dt);
           head.acc.z += 90 * (hz - head.pos.z) - 8 * ((head.pos.z - head.prev.z) / dt);
@@ -409,26 +409,36 @@ export class Ragdoll {
     const hair = this.mat(this.kit.hair, 0.9);
     const shoe = this.mat(this.kit.shoe, 0.6);
 
-    const addLimb = (a: number, b: number, r: number, m: THREE.Material) => {
+    const addLimb = (a: number, b: number, r: number, m: THREE.Material): THREE.Mesh => {
       const geo = new THREE.CapsuleGeometry(r, 1, 3, 10);
       const mesh = new THREE.Mesh(geo, m);
       mesh.castShadow = true;
       g.add(mesh);
       this.limbMeshes.push({ mesh, a, b, r });
+      return mesh;
     };
 
-    // torso (tracksuit) + pelvis block
+    // gold side-stripes: children of the limb meshes so they ride along
+    const stripeMat = this.mat(this.kit.trim, 0.5);
+    const addStripe = (limb: THREE.Mesh, r: number) => {
+      const s = new THREE.Mesh(new THREE.BoxGeometry(0.016, 1, 0.034), stripeMat);
+      s.position.set(r * 0.96, 0, 0);
+      limb.add(s);
+    };
+
+    // torso (tracksuit) + pelvis block + neck
     addLimb(P.CHEST, P.PELVIS, 0.135, suit);
+    addLimb(P.HEAD, P.CHEST, 0.05, skin);
     // arms: sleeve to elbow, forearm suit, hand skin
-    addLimb(P.SHOULDER_L, P.ELBOW_L, 0.048, suit);
-    addLimb(P.SHOULDER_R, P.ELBOW_R, 0.048, suit);
+    addStripe(addLimb(P.SHOULDER_L, P.ELBOW_L, 0.048, suit), 0.048);
+    addStripe(addLimb(P.SHOULDER_R, P.ELBOW_R, 0.048, suit), 0.048);
     addLimb(P.ELBOW_L, P.WRIST_L, 0.042, suitDark);
     addLimb(P.ELBOW_R, P.WRIST_R, 0.042, suitDark);
     // legs
-    addLimb(P.PELVIS, P.KNEE_L, 0.062, suitDark);
-    addLimb(P.PELVIS, P.KNEE_R, 0.062, suitDark);
-    addLimb(P.KNEE_L, P.ANKLE_L, 0.05, suitDark);
-    addLimb(P.KNEE_R, P.ANKLE_R, 0.05, suitDark);
+    addStripe(addLimb(P.PELVIS, P.KNEE_L, 0.062, suitDark), 0.062);
+    addStripe(addLimb(P.PELVIS, P.KNEE_R, 0.062, suitDark), 0.062);
+    addStripe(addLimb(P.KNEE_L, P.ANKLE_L, 0.05, suitDark), 0.05);
+    addStripe(addLimb(P.KNEE_R, P.ANKLE_R, 0.05, suitDark), 0.05);
 
     // gold trim ring at the waist
     const waist = new THREE.Mesh(new THREE.TorusGeometry(0.135, 0.018, 8, 20), trim);
@@ -436,14 +446,19 @@ export class Ragdoll {
     g.add(waist);
     this.limbMeshes.push({ mesh: waist, a: P.PELVIS, b: P.PELVIS, r: 0 });
 
-    // head + hair + bun
+    // head + hair + cap (the green-and-gold Australia cap from the photos)
     this.headMesh = new THREE.Mesh(new THREE.SphereGeometry(0.105, 18, 14), skin);
     this.headMesh.castShadow = true;
     g.add(this.headMesh);
     this.hairMesh = new THREE.Mesh(new THREE.SphereGeometry(0.112, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.62), hair);
     g.add(this.hairMesh);
-    this.bunMesh = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 8), hair);
-    g.add(this.bunMesh);
+    this.hairMass = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 10), hair);
+    this.hairMass.scale.set(0.95, 1.15, 0.6);
+    g.add(this.hairMass);
+    this.capCrown = new THREE.Mesh(new THREE.SphereGeometry(0.118, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.62), suit);
+    g.add(this.capCrown);
+    this.capBrim = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.016, 0.11), trim);
+    g.add(this.capBrim);
 
     // hands
     const handGeo = new THREE.SphereGeometry(0.045, 10, 8);
@@ -461,16 +476,48 @@ export class Ragdoll {
     this.shoeR.castShadow = true;
     g.add(this.shoeL, this.shoeR);
 
-    // eyes + bun give the head a readable facing
+    // eyes give the head a readable facing
     const eyeMat = new THREE.MeshStandardMaterial({ color: 0x241a12, roughness: 0.4 });
     const eyeGeo = new THREE.SphereGeometry(0.017, 8, 6);
     this.eyeL = new THREE.Mesh(eyeGeo, eyeMat);
     this.eyeR = new THREE.Mesh(eyeGeo, eyeMat);
     g.add(this.eyeL, this.eyeR);
+
+    // yellow wristband on the left forearm, sleeve bands and hip patches
+    const bandGeo = new THREE.CylinderGeometry(0.052, 0.052, 0.055, 10);
+    const forearmL = this.limbMeshes.find((l) => l.a === P.ELBOW_L && l.b === P.WRIST_L);
+    if (forearmL !== undefined) {
+      const band = new THREE.Mesh(bandGeo, trim);
+      band.position.set(0, 0.7, 0);
+      forearmL.mesh.add(band);
+    }
+    const cuffGeo = new THREE.CylinderGeometry(0.05, 0.05, 0.04, 10);
+    for (const up of [
+      this.limbMeshes.find((l) => l.a === P.SHOULDER_L && l.b === P.ELBOW_L),
+      this.limbMeshes.find((l) => l.a === P.SHOULDER_R && l.b === P.ELBOW_R),
+    ]) {
+      if (up === undefined) continue;
+      const cuff = new THREE.Mesh(cuffGeo, trim);
+      cuff.position.set(0, 0.45, 0);
+      up.mesh.add(cuff);
+    }
+    const patchGeo = new THREE.BoxGeometry(0.018, 0.1, 0.08);
+    for (const thigh of [
+      this.limbMeshes.find((l) => l.a === P.PELVIS && l.b === P.KNEE_L),
+      this.limbMeshes.find((l) => l.a === P.PELVIS && l.b === P.KNEE_R),
+    ]) {
+      if (thigh === undefined) continue;
+      const patch = new THREE.Mesh(patchGeo, trim);
+      patch.position.set(0.06, 0.2, 0);
+      thigh.mesh.add(patch);
+    }
   }
 
   private eyeL!: THREE.Mesh;
   private eyeR!: THREE.Mesh;
+  private hairMass!: THREE.Mesh;
+  private capCrown!: THREE.Mesh;
+  private capBrim!: THREE.Mesh;
 
   syncMeshes() {
     const dir = this._tmpB;
@@ -505,15 +552,18 @@ export class Ragdoll {
       this.hairMesh.position.copy(head.pos).addScaledVector(dir, 0.015);
       this._tmpQ.setFromUnitVectors(this._up, dir);
       this.hairMesh.quaternion.copy(this._tmpQ);
-      // facing basis for eyes and bun
+      // facing basis for eyes, cap and hair
       const fy = this.yaw;
       const fx = Math.sin(fy);
       const fz = Math.cos(fy);
       const rx = Math.cos(fy);
       const rz = -Math.sin(fy);
-      this.bunMesh.position.set(head.pos.x - fx * 0.095, head.pos.y + 0.045, head.pos.z - fz * 0.095);
-      this.eyeL.position.set(head.pos.x + fx * 0.088 + rx * 0.038, head.pos.y + 0.015, head.pos.z + fz * 0.088 + rz * 0.038);
-      this.eyeR.position.set(head.pos.x + fx * 0.088 - rx * 0.038, head.pos.y + 0.015, head.pos.z + fz * 0.088 - rz * 0.038);
+      this.capCrown.position.set(head.pos.x, head.pos.y + 0.025, head.pos.z);
+      this.capBrim.position.set(head.pos.x + fx * 0.13, head.pos.y + 0.06, head.pos.z + fz * 0.13);
+      this.capBrim.rotation.set(-0.38, fy, 0);
+      this.hairMass.position.set(head.pos.x - fx * 0.09, head.pos.y - 0.04, head.pos.z - fz * 0.09);
+      this.eyeL.position.set(head.pos.x + fx * 0.088 + rx * 0.038, head.pos.y - 0.035, head.pos.z + fz * 0.088 + rz * 0.038);
+      this.eyeR.position.set(head.pos.x + fx * 0.088 - rx * 0.038, head.pos.y - 0.035, head.pos.z + fz * 0.088 - rz * 0.038);
     }
     // shoes at the ankles, toe along facing
     const fy = this.yaw;

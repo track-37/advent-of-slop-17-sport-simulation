@@ -81,17 +81,19 @@ const audio = {
 // ---- world ----
 const arena = new Arena(canvas);
 
-const PLAYER_KIT = { suit: 0x2e7d32, suitDark: 0x245c28, trim: 0xf2c14e, skin: 0xe8b88a, hair: 0x3a2a1e, shoe: 0xf5f2e8 };
-const OPP_KIT = { suit: 0x3949ab, suitDark: 0x2c3a8c, trim: 0xffd54f, skin: 0xc68e5e, hair: 0x1c1c1c, shoe: 0xeeeeee };
+// the iconic kit: green-and-yellow Australian Olympic team wear with the cap
+// (reference photos, BBC 10 Aug 2024), worn while every rival was in streetwear
+const PLAYER_KIT = {
+  suit: 0x2e6b57,
+  suitDark: 0x2a5f4c,
+  trim: 0xf2c230,
+  skin: 0xe6b489,
+  hair: 0x5b3a24,
+  shoe: 0xf2efe6,
+};
 
-const playerRag = new Ragdoll(arena.scene, new THREE.Vector3(-1.1, 0, 0.35), 0.4, PLAYER_KIT);
-const player = new Dancer(playerRag, -1.1, 0.35, 0.4);
-// the opponent faces the player across the cypher
-const OPP_X = 1.25;
-const OPP_Z = -0.5;
-const oppYaw = Math.atan2(-1.1 - OPP_X, 0.35 - OPP_Z);
-const oppRag = new Ragdoll(arena.scene, new THREE.Vector3(OPP_X, 0, OPP_Z), oppYaw, OPP_KIT);
-const opp = new Dancer(oppRag, OPP_X, OPP_Z, oppYaw);
+const playerRag = new Ragdoll(arena.scene, new THREE.Vector3(0, 0, 0), 0.12, PLAYER_KIT);
+const player = new Dancer(playerRag, 0, 0, 0.12);
 
 // ---- beat clock (audio engine will take over scheduling later) ----
 class BeatClock {
@@ -145,15 +147,12 @@ function frame(now: number) {
     const t = clock.time();
     while (physAcc >= SUB && steps < 10) {
       player.update(SUB, t);
-      opp.update(SUB, t);
       playerRag.step(SUB);
-      oppRag.step(SUB);
       physAcc -= SUB;
       steps++;
     }
     if (steps >= 10) physAcc = 0;
     playerRag.syncMeshes();
-    oppRag.syncMeshes();
     arena.update(dt, clock.info());
     arena.render();
   } catch (err) {
@@ -164,14 +163,12 @@ requestAnimationFrame(frame);
 
 // ---- debug handle for headless verification ----
 (window as unknown as Record<string, unknown>).raygun = {
-  version: '0.1.0',
+  version: '0.2.0',
   arena,
   player,
-  opp,
   moves: MOVES,
   state: () => ({
     pState: player.state,
-    oState: opp.state,
     pMove: player.currentMove?.id ?? null,
     pelvis: playerRag.parts[2]?.pos.toArray(),
     chestY: playerRag.parts[1]?.pos.y,
@@ -183,4 +180,9 @@ requestAnimationFrame(frame);
     return mv !== undefined ? player.startMove(mv) : false;
   },
   forceFall: () => player.forceFall(),
+  setCam: (x: number, y: number, z: number, tx: number, ty: number, tz: number) => {
+    arena.freeCam = true;
+    arena.camera.position.set(x, y, z);
+    arena.camera.lookAt(tx, ty, tz);
+  },
 };

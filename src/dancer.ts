@@ -17,6 +17,7 @@ export class Dancer {
   private move: MoveDef | null = null;
   private moveClock = 0;
   private moveFailed = false;
+  private moveAnchor = new THREE.Vector3();
   private fallenClock = 0;
   private riseClock = 0;
   private idleSeed = Math.random() * 100;
@@ -53,6 +54,9 @@ export class Dancer {
     this.move = move;
     this.moveClock = 0;
     this.moveFailed = false;
+    // moves that do not travel hold their spot: the anchor stays put for the
+    // whole move so the muscles have something to pull back to
+    this.moveAnchor.copy(this.anchor);
     this.state = 'move';
     this.ragdoll.recover();
     this.onMoveStart?.(move);
@@ -157,17 +161,16 @@ export class Dancer {
     this.yaw = this.baseYaw + yawDelta;
     if (move.drift) {
       const d = move.drift(u);
-      this.anchor.x += d.x * dt;
-      this.anchor.z += d.z * dt;
+      this.moveAnchor.x += d.x * dt;
+      this.moveAnchor.z += d.z * dt;
       // keep the dancer inside the cypher
-      const rad = Math.hypot(this.anchor.x, this.anchor.z);
+      const rad = Math.hypot(this.moveAnchor.x, this.moveAnchor.z);
       if (rad > 4.3) {
-        this.anchor.x *= 4.3 / rad;
-        this.anchor.z *= 4.3 / rad;
+        this.moveAnchor.x *= 4.3 / rad;
+        this.moveAnchor.z *= 4.3 / rad;
       }
-    } else {
-      this.anchorFromPelvis();
     }
+    this.anchor.copy(this.moveAnchor);
 
     // pose
     const pose = this.pose;
@@ -192,7 +195,8 @@ export class Dancer {
     r.lean = move.lean ? move.lean(u) : 0;
 
     // failure: scripted moment or a random roll while dancing
-    if (!this.moveFailed && move.failRoll !== undefined && Math.random() < move.failRoll * dt * 2) {
+    const rollOk = move.failRollFrom === undefined || u >= move.failRollFrom;
+    if (!this.moveFailed && rollOk && move.failRoll !== undefined && Math.random() < move.failRoll * dt * 2) {
       this.failMove(move);
       return;
     }
@@ -276,14 +280,6 @@ export class Dancer {
   private setHomeFromPelvis() {
     const pelvis = this.ragdoll.parts[P.PELVIS];
     if (pelvis) this.home.set(pelvis.pos.x, 0, pelvis.pos.z);
-  }
-
-  private anchorFromPelvis() {
-    const pelvis = this.ragdoll.parts[P.PELVIS];
-    if (pelvis) {
-      this.anchor.x = pelvis.pos.x;
-      this.anchor.z = pelvis.pos.z;
-    }
   }
 
   /** Write muscle targets for every joint from the current root-space pose. */

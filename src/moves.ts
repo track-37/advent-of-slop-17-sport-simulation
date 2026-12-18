@@ -17,6 +17,7 @@ export interface MoveDef {
   blurb: string; // one line under the name on the keypad
   duration: number; // seconds
   failRoll?: number; // chance per second of the muscles letting go
+  failRollFrom?: number; // normalized time before which the roll never fires
   failAt?: number; // normalized time of a scripted collapse
   failImpulse?: THREE.Vector3;
   planted?: boolean; // feet stick to the floor
@@ -100,16 +101,16 @@ const kangarooHop: MoveDef = {
   vocab: 'toprock',
 };
 
-const armWave: MoveDef = {
+const sprinkler: MoveDef = {
   id: 2,
-  name: 'Graceful Arm Wave',
-  blurb: 'Slow undulating arms overhead, weight drifting side to side.',
+  name: 'The Sprinkler',
+  blurb: 'Arms overhead, undulating like a sprinkler on full blast.',
   duration: 3.4,
   failRoll: 0.05,
   lean: () => -0.03,
   pose: (u, time, out, aux) => {
     void u;
-    const w = time * 2.1 + aux.seed;
+    const w = time * 2.6 + aux.seed;
     // arms overhead, wrists tracing an out-of-phase wave
     set(out, P.SHOULDER_L, -0.19, 0.44, 0);
     set(out, P.SHOULDER_R, 0.19, 0.44, 0);
@@ -282,37 +283,44 @@ const dramaticPose: MoveDef = {
   vocab: 'freeze',
 };
 
-const wristFlutter: MoveDef = {
+const headstand: MoveDef = {
   id: 7,
-  name: 'Wrist Flutter',
-  blurb: 'Elbows pinned, wrists rotating at speed, shoulders bouncing.',
+  name: 'Headstand Attempt',
+  blurb: 'Inverted on head and hands, wobbling. She stood on her head at times.',
   duration: 3.0,
-  failRoll: 0.07,
+  failRoll: 0.55,
+  failRollFrom: 0.45,
+  planted: false,
+  balance: 0.15,
   rootY: (u) => {
-    void u;
-    return 0;
+    if (u < 0.22) return -0.14 * THREE.MathUtils.smoothstep(u, 0, 0.22);
+    if (u < 0.4) return THREE.MathUtils.lerp(-0.14, -0.24, THREE.MathUtils.smoothstep(u, 0.22, 0.4));
+    return -0.24 + 0.008 * Math.sin(u * 43);
   },
   pose: (u, time, out, aux) => {
     void u;
-    const f = time * 19 + aux.seed;
-    // elbows pinned at the ribs, forearms out, wrists fluttering
-    set(out, P.ELBOW_L, -0.17, 0.1, 0.08);
-    set(out, P.ELBOW_R, 0.17, 0.1, 0.08);
-    set(out, P.WRIST_L, -0.15, 0.3 + 0.07 * Math.sin(f), 0.24 + 0.04 * Math.cos(f));
-    set(out, P.WRIST_R, 0.15, 0.3 + 0.07 * Math.sin(f + Math.PI), 0.24 + 0.04 * Math.cos(f + Math.PI));
-    // shoulder bounce and soft knees ride the same clock
-    const bounce = Math.abs(Math.sin(time * 9.5 + aux.seed));
-    nudge(out, P.SHOULDER_L, 0, 0.018 * bounce, 0);
-    nudge(out, P.SHOULDER_R, 0, 0.018 * bounce, 0);
-    nudge(out, P.KNEE_L, 0, -0.02 * bounce, 0.02 * bounce);
-    nudge(out, P.KNEE_R, 0, -0.02 * bounce, 0.02 * bounce);
-    nudge(out, P.PELVIS, 0, -0.015 * bounce, 0);
-    nudge(out, P.HEAD, 0, 0.01 * bounce, 0);
+    // fully inverted: head and hands down in a tripod, legs up in the air
+    set(out, P.HEAD, 0, -0.5, 0);
+    set(out, P.CHEST, 0, -0.26, 0.02);
+    set(out, P.PELVIS, 0, 0, 0);
+    set(out, P.SHOULDER_L, -0.16, -0.22, 0.02);
+    set(out, P.SHOULDER_R, 0.16, -0.22, 0.02);
+    set(out, P.ELBOW_L, -0.24, -0.4, 0.06);
+    set(out, P.ELBOW_R, 0.24, -0.4, 0.06);
+    set(out, P.WRIST_L, -0.26, -0.48, 0.1);
+    set(out, P.WRIST_R, 0.26, -0.48, 0.1);
+    set(out, P.KNEE_L, -0.09, 0.38, 0.02);
+    set(out, P.KNEE_R, 0.09, 0.38, 0.02);
+    // the wobble: legs sway, and the sway is what ends it
+    const wob = Math.sin(time * 5.1 + aux.seed);
+    nudge(out, P.ANKLE_L, -0.11 + 0.07 * wob, 0.75, 0.04 + 0.05 * Math.cos(time * 4.3));
+    nudge(out, P.ANKLE_R, 0.11 + 0.07 * Math.sin(time * 5.1 + aux.seed + 1.7), 0.75, 0.04);
+    nudge(out, P.HEAD, 0.01 * wob, 0, 0);
   },
   tech: 0.3,
-  exec: 0.3,
-  orig: 0.75,
-  vocab: 'toprock',
+  exec: 0.1,
+  orig: 0.9,
+  vocab: 'freeze',
 };
 
 const slowTurn: MoveDef = {
@@ -390,12 +398,12 @@ const tantrumFlail: MoveDef = {
 
 export const MOVES: MoveDef[] = [
   kangarooHop,
-  armWave,
+  sprinkler,
   spinIntoFall,
   highKick,
   starJump,
   dramaticPose,
-  wristFlutter,
+  headstand,
   slowTurn,
   tantrumFlail,
 ];
