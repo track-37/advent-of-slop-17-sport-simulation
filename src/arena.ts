@@ -280,11 +280,11 @@ export class Arena {
     // camera: front-on broadcast view, she faces it with the panel behind her
     if (!this.freeCam) {
       const portrait = this.camera.aspect < 0.85;
-      const dist = portrait ? 9.6 : 8.0;
-      const height = portrait ? 3.7 : 3.1;
+      const dist = portrait ? 8.9 : 7.3;
+      const height = portrait ? 3.5 : 2.9;
       const drift = Math.sin(t * 0.07) * 0.06;
       this.camera.position.set(Math.sin(drift) * dist, height + Math.sin(t * 0.11) * 0.05, Math.cos(drift) * dist);
-      this.camera.lookAt(0, 1.05, -0.6);
+      this.camera.lookAt(0, 1.0, -0.4);
     }
 
     if (this.cheerT > 0) this.cheerT -= dt;

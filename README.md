@@ -1,32 +1,71 @@
-# My Advent of AI Slop entry
+# Sport Simulation — Olympic Breaking
 
-A template for [Advent of AI Slop](https://advent-of-slop.quesma.com): one small web page a day, 1 to 24 December
-2026, built with any AI tool and published on your own GitHub Pages. One copy of this template per day.
+Day 17 of [Advent of AI Slop](https://advent-of-slop.quesma.com/day/17/): a physically
+accurate simulation of a sport, and the sport chosen is the one the world remembers
+most clearly — breaking at the 2024 Paris Olympics, and the Australian b-girl who
+made her debut in it.
 
-1. **Use this template** (the green button above) to make your own copy. Owner: you. Visibility: public. Name: the
-   one shown behind the day's door, such as `advent-of-slop-01-living-fishtank`.
-2. Switch on publishing, as below.
-3. Tell your coding agent what you want to build, and give it the instructions shown next to the day's idea.
+One dancer on the court: the Australian, in the green-and-gold team tracksuit and cap,
+performing in front of the nine-judge panel. You choose every move on the keypad,
+**1–9** (physical keys on desktop, a custom pop-up keypad on touch). Three 60-second
+rounds per battle against Logistx, Syssy and Nicka — the real round-robin order — with
+nine judge sliders that drift in real time and one vote per judge per round, exactly as
+the Paris format works. The rivals' rounds are simulated; only the Australian is on the
+court.
 
-## Publishing
+The moves are hers, by name: kangaroo hop, the sprinkler, spin into fall, high kick,
+star jump, dramatic pose (the silhouette her legal team tried to trademark), headstand
+attempt, slow graceful turn and tantrum flail. Every move can fail: the body is a
+custom 3D ragdoll with PD "muscle" controllers, and when the muscles let go it is a
+pure ragdoll — Gang Beasts style — until she gets up, because she always got up.
 
-Every push to `main` publishes the page at `https://<you>.github.io/<repository>/`. GitHub needs it switched on
-once per repository:
+## What is here
 
-- **Settings > Pages > Source: GitHub Actions**
-- or, with the GitHub CLI: `gh api -X POST "repos/{owner}/{repo}/pages" -f build_type=workflow`
+- `index.html`, `src/main.ts`: the page and the fixed-substep loop.
+- `src/ragdoll.ts`: verlet particles, bone and joint-range constraints, muscle layer.
+- `src/dancer.ts`: idle, move playback, collapse and recovery.
+- `src/moves.ts`: the nine-move repertoire as choreography.
+- `src/battle.ts`, `src/judges.ts`: rounds, the five official criteria, the jury.
+- `src/arena.ts`: the venue — grey court, lavender floor graphics, violet judges' desk.
+- `src/audio.ts`: all-synth 100 BPM breakbeat, crowd bed and SFX. No samples.
+- `src/ui.ts`: broadcast HUD and the mobile keypad.
+- `public/preview.png`: 1200×630 screenshot of the page mid spin-into-fall.
 
-If a "Publish" run failed before that, open it in the **Actions** tab and press **Re-run all jobs**.
+## Sources
 
-## More
+Research for the subject and the ragdoll references; nothing is embedded from these,
+the page is an original recreation:
 
-Step by step, from no GitHub account at all: [how to start](https://advent-of-slop.quesma.com/start/).
+- [Breaking at the 2024 Summer Olympics — Wikipedia](https://en.wikipedia.org/wiki/Breaking_at_the_2024_Summer_Olympics) — format, judging criteria, officials.
+- [Rachael Gunn — Wikipedia](https://en.wikipedia.org/wiki/Rachael_Gunn) — the battles, the 0 votes, the trademark, the retirement.
+- [Concerns and controversies at the 2024 Summer Olympics — Wikipedia](https://en.wikipedia.org/wiki/Concerns_and_controversies_at_the_2024_Summer_Olympics) — the reaction.
+- [Trolling of viral Olympics breaker 'disappointing' — BBC](https://www.bbc.com/sport/olympics/articles/c2dgxp5n3rlo) — the green-and-yellow team tracksuit, "stood on her head at times".
+- [Australia's first Olympic breaker 'Raygun' vows to keep being herself — The Guardian](https://www.theguardian.com/sport/article/2024/aug/10/paris-2024-olympics-breakdancing-breaking-australia-breaker-raygun-rachael-gunn-online-hate) — her quotes, the rivals' names.
+- [Who is Australia's Raygun — 7NEWS](https://7news.com.au/sport/olympics/who-is-australias-raygun-and-why-is-she-dancing-at-the-paris-olympics-c-15654657) — "the sprinkler".
+- [Raygun fails to fire in Breaking's Olympics debut — ESPN/AAP](https://www.espn.com/olympics/story/_/id/40798973/paris-2024-olympics-raygun-fails-fire-breakdancing-breaking-debut) — format details.
+- [Dancers share their differing views on Raygun's viral performance — ABC](https://www.abc.net.au/news/2024-08-16/raygun-paris-olympics-breaking-rachael-gunn-performance-scoring/104222646) — the judging misunderstanding.
+- [Gang Beasts — Wikipedia](https://en.wikipedia.org/wiki/Gang_Beasts) — floppy-ragdoll brawler reference, with *Stick Fight: The Game* and *Goat Simulator* for ragdoll feel.
+- Two reference photographs of the actual battle, supplied by the user during development, used as visual reference for the kit and the venue only (not embedded: news photography).
 
-It is Vite and TypeScript with pnpm, and a workflow that publishes every push to `main`. What you build is yours
-to choose. Details for you and your agent: [AGENTS.md](AGENTS.md).
+## How it was made
+
+- Model: Qwen4 35B A3B (Basalt NVFP4), agent: OpenCode.
+- Tokens for the day-17 session at the final push:
+  530,195 in / 158,309 out / 5,317 reasoning / 30,645,201 cache-read.
+- Rendering: three.js r187, one scene, ACES tone mapping, two shadow-casting spots.
+- Physics: hand-rolled verlet stack at 120 Hz substeps (particles, distance and
+  joint-range constraints, PD muscles per joint) — no physics engine, so the muscle
+  layer can blend choreography with gravity per joint.
+- Audio: WebAudio synthesis only — kick/snare/hats/bass scheduled 16ths ahead on the
+  audio clock, crowd bed from a noise buffer, SFX from oscillators and filtered noise.
+- `public/preview.png` is a 1200×630 headless screenshot of the live page (Playwright,
+  swiftshader), taken mid spin-into-fall; re-shoot with any screenshot tool at that
+  viewport.
+
+## Building it
 
 ```sh
 pnpm install
 pnpm dev      # http://localhost:5173/
-pnpm build
+pnpm build    # typecheck and build to dist/
 ```
