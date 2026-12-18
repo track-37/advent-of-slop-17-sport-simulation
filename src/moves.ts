@@ -1,9 +1,10 @@
-// The nine moves of the Australian b-girl's Olympic routine, as choreography on the
-// ragdoll. Every move is a pose function in root space (x right, y up from the hip,
-// z forward) plus root motion and a failure profile. Straight-faced: these are the
-// moves she actually did at Place de la Concorde.
+// The nine moves of the Australian b-girl's Olympic routine, as impulse moves on
+// the ragdoll: each press snaps the body into a loaded pose (~0.15 s), fires a short
+// impulse/force script, then releases — momentum carries ("the movement after
+// running just keeps going") and the body recovers on its own, or tumbles if the
+// move's momentum overbalances it. No holds, no random failure rolls.
 import * as THREE from 'three';
-import { P } from './ragdoll';
+import type { Ragdoll } from './ragdoll';
 
 export interface MoveAux {
   anchor: THREE.Vector3;
@@ -15,18 +16,21 @@ export interface MoveDef {
   id: number; // 1..9, the keypad
   name: string;
   blurb: string; // one line under the name on the keypad
-  duration: number; // seconds
-  failRoll?: number; // chance per second of the muscles letting go
-  failRollFrom?: number; // normalized time before which the roll never fires
-  failAt?: number; // normalized time of a scripted collapse
-  failImpulse?: THREE.Vector3;
-  planted?: boolean; // feet stick to the floor
-  balance?: number; // upright-spring strength 0..1
-  lean?: (u: number) => number;
-  rootY?: (u: number) => number;
-  rootYaw?: (u: number) => number;
-  drift?: (u: number) => { x: number; z: number };
-  pose: (u: number, time: number, out: Record<number, THREE.Vector3>, aux: MoveAux) => void;
+  snap: number; // seconds to snap into the pose
+  act: number; // seconds of impulse/force window after the snap
+  pose: Record<number, THREE.Vector3>; // snap pose, root space (x right, y up, z forward)
+  airborne?: boolean; // the impulse leaves the ground: root follows the flying body
+  inverted?: boolean; // pose is head-down: floor detection watches the pelvis only
+  rootYOff?: number; // extra root offset during snap+act (e.g. headstand)
+  planted?: boolean; // feet stick during the snap (not the act)
+  actStiff?: number; // pose stiffness during the act (default 2.5; low = loose)
+  carryHold?: number; // seconds into the carry before the pose eases to standing
+  balance?: number; // upright-spring strength during snap+act
+  carryBalance?: number; // during the carry, after the act (default 1)
+  impulse?: (rag: Ragdoll, dt: number, aux: MoveAux) => void; // once, at act start
+  finish?: (rag: Ragdoll, dt: number, aux: MoveAux) => void; // once, at act end
+  finishLegs?: number; // seconds after the finish with the legs' muscles given way
+  forces?: (t: number, dt: number, rag: Ragdoll, aux: MoveAux) => void; // per substep during act
   // judging profile (0..1): technique and execution are not her strengths
   tech: number;
   exec: number;
@@ -34,66 +38,47 @@ export interface MoveDef {
   vocab: string;
 }
 
-const TAU = Math.PI * 2;
-const v3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+type PoseT = [number, number, number][];
 
-// helpers ---------------------------------------------------------------
+const mk = (t: PoseT): Record<number, THREE.Vector3> => {
+  const r: Record<number, THREE.Vector3> = {};
+  t.forEach(([x, y, z], i) => {
+    r[i] = new THREE.Vector3(x, y, z);
+  });
+  return r;
+};
 
-function set(out: Record<number, THREE.Vector3>, p: number, x: number, y: number, z: number) {
-  const d = out[p];
-  if (d) d.set(x, y, z);
-}
-
-function nudge(out: Record<number, THREE.Vector3>, p: number, x: number, y: number, z: number) {
-  const d = out[p];
-  if (d) {
-    d.x += x;
-    d.y += y;
-    d.z += z;
-  }
-}
-
-function hopCurve(u: number, hops: number, height: number): number {
-  const f = (u * hops) % 1;
-  if (u >= 0.97) return 0;
-  return height * Math.sin(Math.PI * f);
-}
+// particle order matches Ragdoll: 0 head, 1 chest, 2 pelvis, 3/4 shoulders,
+// 5/6 elbows, 7/8 wrists, 9/10 knees, 11/12 ankles
 
 // the moves --------------------------------------------------------------
 
 const kangarooHop: MoveDef = {
   id: 1,
   name: 'Kangaroo Hop',
-  blurb: 'Hops on the spot, forepaws up. The signature.',
-  duration: 2.6,
-  failRoll: 0.1,
-  planted: false,
-  rootY: (u) => hopCurve(u, 3, 0.17),
-  lean: () => 0.07,
-  pose: (u, time, out) => {
-    const f = (u * 3) % 1;
-    const airborne = f > 0.08 && f < 0.92 && u < 0.97;
-    // forepaws: elbows out, wrists up near the chin, curled in
-    set(out, P.ELBOW_L, -0.26, 0.3, 0.04);
-    set(out, P.ELBOW_R, 0.26, 0.3, 0.04);
-    set(out, P.WRIST_L, -0.09, 0.5 + 0.03 * Math.sin(time * 9), 0.24);
-    set(out, P.WRIST_R, 0.09, 0.5 + 0.03 * Math.sin(time * 9 + 1), 0.24);
-    set(out, P.SHOULDER_L, -0.18, 0.4, 0.02);
-    set(out, P.SHOULDER_R, 0.18, 0.4, 0.02);
-    if (airborne) {
-      // tuck the legs slightly on the way up
-      nudge(out, P.KNEE_L, 0, 0.06, 0.1);
-      nudge(out, P.KNEE_R, 0, 0.06, 0.1);
-      nudge(out, P.ANKLE_L, 0, 0.1, 0.08);
-      nudge(out, P.ANKLE_R, 0, 0.1, 0.08);
-    } else {
-      // landing squash
-      const squash = Math.max(0, 1 - Math.abs(f - 0.04) * 12);
-      nudge(out, P.KNEE_L, 0, -0.07 * squash, 0.09 * squash);
-      nudge(out, P.KNEE_R, 0, -0.07 * squash, 0.09 * squash);
-      nudge(out, P.PELVIS, 0, -0.05 * squash, 0);
-    }
-    nudge(out, P.HEAD, 0, 0.02, 0.02);
+  blurb: 'Crouch, forepaws up, then up she goes. Each press is one hop.',
+  snap: 0.14,
+  act: 0.1,
+  planted: true,
+  airborne: true,
+  balance: 1,
+  pose: mk([
+    [0, 0.64, 0.03], // head
+    [0, 0.44, 0.02], // chest
+    [0, 0, 0], // pelvis
+    [-0.18, 0.4, 0.02],
+    [0.18, 0.4, 0.02],
+    [-0.26, 0.3, 0.04], // elbows out
+    [0.26, 0.3, 0.04],
+    [-0.09, 0.5, 0.24], // forepaws up
+    [0.09, 0.5, 0.24],
+    [-0.1, -0.46, 0.1], // crouched knees
+    [0.1, -0.46, 0.1],
+    [-0.11, -0.78, 0],
+    [0.11, -0.78, 0],
+  ]),
+  impulse: (rag, dt) => {
+    rag.addAllVelocity(0, 2.3, 0, dt);
   },
   tech: 0.25,
   exec: 0.3,
@@ -105,26 +90,29 @@ const sprinkler: MoveDef = {
   id: 2,
   name: 'The Sprinkler',
   blurb: 'Arms overhead, undulating like a sprinkler on full blast.',
-  duration: 3.4,
-  failRoll: 0.05,
-  lean: () => -0.03,
-  pose: (u, time, out, aux) => {
-    void u;
-    const w = time * 2.6 + aux.seed;
-    // arms overhead, wrists tracing an out-of-phase wave
-    set(out, P.SHOULDER_L, -0.19, 0.44, 0);
-    set(out, P.SHOULDER_R, 0.19, 0.44, 0);
-    set(out, P.ELBOW_L, -0.24, 0.66, 0.02);
-    set(out, P.ELBOW_R, 0.24, 0.66, 0.02);
-    set(out, P.WRIST_L, -0.2 + 0.1 * Math.sin(w), 0.84 + 0.09 * Math.sin(w), 0.06);
-    set(out, P.WRIST_R, 0.2 + 0.1 * Math.sin(w + Math.PI * 0.8), 0.84 + 0.09 * Math.sin(w + Math.PI * 0.8), 0.06);
-    // body sway
-    const sway = Math.sin(time * 1.05 + aux.seed);
-    nudge(out, P.PELVIS, 0.045 * sway, 0, 0);
-    nudge(out, P.CHEST, 0.03 * sway, 0, 0);
-    nudge(out, P.HEAD, 0.02 * sway, 0.01, 0);
-    nudge(out, P.KNEE_L, 0.02 * sway, -0.02 * Math.abs(sway), 0);
-    nudge(out, P.KNEE_R, 0.02 * sway, -0.02 * Math.abs(sway), 0);
+  snap: 0.16,
+  act: 0.9,
+  balance: 0.9,
+  pose: mk([
+    [0, 0.64, 0.03],
+    [0, 0.44, 0.02],
+    [0, 0, 0],
+    [-0.19, 0.44, 0], // shoulders lifted
+    [0.19, 0.44, 0],
+    [-0.24, 0.66, 0.02], // elbows up
+    [0.24, 0.66, 0.02],
+    [-0.2, 0.84, 0.06], // wrists overhead
+    [0.2, 0.84, 0.06],
+    [-0.1, -0.4, 0.02],
+    [0.1, -0.4, 0.02],
+    [-0.11, -0.78, 0],
+    [0.11, -0.78, 0],
+  ]),
+  forces: (t, _dt, rag, aux) => {
+    const w = t * 7 + aux.seed;
+    rag.addForce(7, 2 * Math.sin(w * 0.5), 3 * Math.sin(w), 0);
+    rag.addForce(8, -2 * Math.sin(w * 0.5), 3 * Math.sin(w + Math.PI * 0.8), 0);
+    rag.addForce(2, 1.5 * Math.sin(t * 3 + aux.seed), 0, 0);
   },
   tech: 0.3,
   exec: 0.35,
@@ -135,38 +123,49 @@ const sprinkler: MoveDef = {
 const spinIntoFall: MoveDef = {
   id: 3,
   name: 'Spin Into Fall',
-  blurb: 'A full turn on the spot. Ends on the back. Gets up.',
-  duration: 2.4,
-  failAt: 0.7,
-  failImpulse: v3(0.5, 0.32, 0.3),
+  blurb: 'A full turn on the spot. The momentum is the whole move — including the landing.',
+  snap: 0.12,
+  act: 1.0,
   planted: true,
-  rootYaw: (u) => {
-    const s = Math.min(1, u / 0.66);
-    return TAU * (s * s * (3 - 2 * s)); // smoothstep full turn
+  actStiff: 0.6,
+  carryHold: 0.3,
+  finishLegs: 0.5,
+  balance: 0.08,
+  carryBalance: 0.25,
+  pose: mk([
+    [0, 0.64, 0.03],
+    [0, 0.44, 0.02],
+    [0, 0, 0],
+    [-0.17, 0.38, 0],
+    [0.17, 0.38, 0],
+    [-0.3, 0.42, 0], // elbows out
+    [0.3, 0.42, 0],
+    [-0.46, 0.44, 0.02], // arms wide
+    [0.46, 0.44, 0.02],
+    [-0.1, -0.4, 0.02],
+    [0.1, -0.4, 0.02],
+    [-0.11, -0.78, 0],
+    [0.11, -0.78, 0],
+  ]),
+  impulse: (rag, dt) => {
+    // wind up: the whole body starts turning, feet last
+    rag.spinImpulse(6, dt);
   },
-  lean: (u) => (u < 0.66 ? 0.05 : 0.16),
-  pose: (u, time, out, aux) => {
-    void time;
-    void aux;
-    // arms wide for centrifugal drama
-    set(out, P.ELBOW_L, -0.3, 0.42, 0);
-    set(out, P.ELBOW_R, 0.3, 0.42, 0);
-    set(out, P.WRIST_L, -0.46, 0.44, 0.02);
-    set(out, P.WRIST_R, 0.46, 0.44, 0.02);
-    const spinning = u < 0.66;
-    if (spinning) {
-      // pivot leg soft, free leg trailing
-      nudge(out, P.ANKLE_R, 0.14, -0.18, -0.1);
-      nudge(out, P.KNEE_R, 0.06, -0.08, -0.06);
-      nudge(out, P.PELVIS, 0, 0.01, 0);
-    } else {
-      // the moment of losing it: everything goes up and back
-      const w = (u - 0.66) / 0.34;
-      nudge(out, P.CHEST, 0, 0.1 * w, -0.12 * w);
-      nudge(out, P.HEAD, 0, 0.08 * w, -0.16 * w);
-      nudge(out, P.WRIST_L, -0.1, 0.2 * w, -0.1 * w);
-      nudge(out, P.WRIST_R, 0.1, 0.2 * w, -0.1 * w);
-    }
+  forces: (t, dt, rag) => {
+    void t;
+    // the spin is a motor on the whole body while it winds up
+    rag.spinImpulse(10, dt);
+    // centrifugal drama: keep the arms pushing out while she turns
+    rag.addForce(7, -1.5, 0, 0);
+    rag.addForce(8, 1.5, 0, 0);
+  },
+  finish: (rag, dt, aux) => {
+    // the momentum does not stop: it becomes a lean that the given-way legs
+    // cannot answer — onto her back
+    const cy = Math.cos(aux.yaw);
+    const sz = Math.sin(aux.yaw);
+    rag.addVelocity(1, 1.2 * cy, 0.2, -1.2 * sz, dt);
+    rag.addVelocity(0, 1.0 * cy, 0.3, -1.0 * sz, dt);
   },
   tech: 0.15,
   exec: 0.05,
@@ -177,36 +176,30 @@ const spinIntoFall: MoveDef = {
 const highKick: MoveDef = {
   id: 4,
   name: 'High Kick',
-  blurb: 'A standing split attempt that becomes a sweep. Balance optional.',
-  duration: 2.0,
-  failRoll: 0.28,
-  lean: (u) => -0.1 - 0.08 * Math.sin(Math.PI * Math.min(1, u * 1.4)),
-  pose: (u, _time, out) => {
-    void _time;
-    // right leg: chamber -> high front kick -> side sweep -> recover
-    const chamber = THREE.MathUtils.smoothstep(u, 0.05, 0.3);
-    const extend = THREE.MathUtils.smoothstep(u, 0.3, 0.55);
-    const sweep = THREE.MathUtils.smoothstep(u, 0.55, 0.8);
-    const recover = THREE.MathUtils.smoothstep(u, 0.8, 1);
-    const kneeY = THREE.MathUtils.lerp(THREE.MathUtils.lerp(-0.4, 0.15, chamber), 0.35, extend);
-    const kneeZ = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.02, 0.3, chamber), 0.42, extend);
-    const ankleX = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.11, 0.14, chamber), 0.55, sweep);
-    const ankleY = THREE.MathUtils.lerp(
-      THREE.MathUtils.lerp(THREE.MathUtils.lerp(-0.78, -0.15, chamber), 0.62, extend),
-      -0.25,
-      sweep,
-    );
-    const ankleZ = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0, 0.35, chamber), 0.55, extend) * (1 - sweep) + 0.3 * sweep;
-    set(out, P.KNEE_R, 0.1 + (kneeY + 0.4) * 0.3, kneeY, kneeZ);
-    set(out, P.ANKLE_R, ankleX, ankleY, ankleZ * (1 - recover) + -0.78 * recover);
-    // arms out for balance, leaning back
-    set(out, P.WRIST_L, -0.4, 0.44, -0.1);
-    set(out, P.WRIST_R, 0.34, 0.16, -0.16);
-    set(out, P.ELBOW_L, -0.3, 0.4, -0.04);
-    set(out, P.ELBOW_R, 0.26, 0.24, -0.08);
-    // support leg locked
-    nudge(out, P.ANKLE_L, -0.02, 0, 0);
-    nudge(out, P.CHEST, 0, 0.02, -0.04);
+  blurb: 'Chamber, then the leg keeps going — and the torso answers it.',
+  snap: 0.16,
+  act: 0.25,
+  planted: true,
+  balance: 0.8,
+  pose: mk([
+    [0, 0.64, 0.03],
+    [0, 0.44, -0.04],
+    [0, 0, 0],
+    [-0.17, 0.38, 0],
+    [0.17, 0.38, 0],
+    [-0.3, 0.4, -0.04], // arms out for balance
+    [0.26, 0.24, -0.08],
+    [-0.4, 0.44, -0.1],
+    [0.34, 0.16, -0.16],
+    [-0.1, -0.4, 0.02],
+    [0.12, 0.0, 0.25], // chambered knee
+    [-0.11, -0.78, 0],
+    [0.12, -0.35, 0.3],
+  ]),
+  impulse: (rag, dt) => {
+    rag.addVelocity(12, 0, 2.6, 1.8, dt); // kicking ankle
+    rag.addVelocity(10, 0, 1.8, 1.2, dt); // kicking knee
+    rag.addVelocity(1, 0, 0, -0.7, dt); // torso answers
   },
   tech: 0.3,
   exec: 0.25,
@@ -217,37 +210,32 @@ const highKick: MoveDef = {
 const starJump: MoveDef = {
   id: 5,
   name: 'Star Jump',
-  blurb: 'Crouch, explode, spread completely, land somewhere.',
-  duration: 1.7,
-  failRoll: 0.16,
-  planted: false,
-  rootY: (u) => {
-    if (u < 0.28) return -0.13 * THREE.MathUtils.smoothstep(u, 0, 0.28);
-    if (u < 0.62) return THREE.MathUtils.lerp(-0.13, 0.34, Math.sin(((u - 0.28) / 0.34) * Math.PI));
-    if (u < 0.8) return THREE.MathUtils.lerp(0, -0.12, THREE.MathUtils.smoothstep(u, 0.62, 0.8));
-    return -0.12 * (1 - THREE.MathUtils.smoothstep(u, 0.8, 1));
-  },
-  pose: (u, time, out, aux) => {
-    void time;
-    void aux;
-    const spread = THREE.MathUtils.smoothstep(u, 0.28, 0.5) * (1 - THREE.MathUtils.smoothstep(u, 0.75, 0.95));
-    // arms and legs fly wide at the top
-    set(out, P.WRIST_L, THREE.MathUtils.lerp(-0.24, -0.38, spread), THREE.MathUtils.lerp(-0.08, 0.56, spread), 0.04);
-    set(out, P.WRIST_R, THREE.MathUtils.lerp(0.24, 0.38, spread), THREE.MathUtils.lerp(-0.08, 0.56, spread), 0.04);
-    set(out, P.ELBOW_L, THREE.MathUtils.lerp(-0.22, -0.3, spread), THREE.MathUtils.lerp(0.14, 0.44, spread), 0.02);
-    set(out, P.ELBOW_R, THREE.MathUtils.lerp(0.22, 0.3, spread), THREE.MathUtils.lerp(0.14, 0.44, spread), 0.02);
-    set(out, P.ANKLE_L, THREE.MathUtils.lerp(-0.11, -0.24, spread), THREE.MathUtils.lerp(-0.78, -0.55, spread), 0);
-    set(out, P.ANKLE_R, THREE.MathUtils.lerp(0.11, 0.24, spread), THREE.MathUtils.lerp(-0.78, -0.55, spread), 0);
-    if (u < 0.28) {
-      nudge(out, P.KNEE_L, 0, -0.06, 0.1);
-      nudge(out, P.KNEE_R, 0, -0.06, 0.1);
-    }
-    if (u > 0.62 && u < 0.85) {
-      const squash = Math.sin(((u - 0.62) / 0.23) * Math.PI);
-      nudge(out, P.KNEE_L, 0, -0.09 * squash, 0.1 * squash);
-      nudge(out, P.KNEE_R, 0, -0.09 * squash, 0.1 * squash);
-      nudge(out, P.PELVIS, 0, -0.06 * squash, 0);
-    }
+  blurb: 'Crouch, explode, spread completely — gravity does the rest.',
+  snap: 0.14,
+  act: 0.12,
+  airborne: true,
+  balance: 1,
+  pose: mk([
+    [0, 0.64, 0.03],
+    [0, 0.44, 0.02],
+    [0, -0.1, 0], // crouched pelvis
+    [-0.17, 0.38, 0],
+    [0.17, 0.38, 0],
+    [-0.26, 0.2, 0.02],
+    [0.26, 0.2, 0.02],
+    [-0.3, 0.3, 0.04], // arms gathering
+    [0.3, 0.3, 0.04],
+    [-0.1, -0.34, 0.1],
+    [0.1, -0.34, 0.1],
+    [-0.16, -0.68, 0],
+    [0.16, -0.68, 0],
+  ]),
+  impulse: (rag, dt) => {
+    rag.addAllVelocity(0, 2.8, 0, dt);
+    rag.addVelocity(7, -1.2, 0.6, 0, dt);
+    rag.addVelocity(8, 1.2, 0.6, 0, dt);
+    rag.addVelocity(11, -1.0, 0.4, 0, dt);
+    rag.addVelocity(12, 1.0, 0.4, 0, dt);
   },
   tech: 0.35,
   exec: 0.3,
@@ -258,24 +246,31 @@ const starJump: MoveDef = {
 const dramaticPose: MoveDef = {
   id: 6,
   name: 'Dramatic Pose',
-  blurb: 'Lean back, arms wide, hold. The silhouette that got trademarked.',
-  duration: 2.4,
-  failRoll: 0.04,
-  lean: (u) => -0.2 * THREE.MathUtils.smoothstep(u, 0.1, 0.3) * (1 - THREE.MathUtils.smoothstep(u, 0.85, 1)),
-  pose: (u, time, out, aux) => {
-    const hold = THREE.MathUtils.smoothstep(u, 0.12, 0.3) * (1 - THREE.MathUtils.smoothstep(u, 0.85, 1));
-    const tremble = 0.008 * Math.sin(time * 12.7 + aux.seed);
-    // arms wide and lifted, chest open, head back
-    set(out, P.WRIST_L, THREE.MathUtils.lerp(-0.24, -0.46, hold) + tremble, THREE.MathUtils.lerp(-0.08, 0.5, hold), THREE.MathUtils.lerp(0.06, -0.08, hold));
-    set(out, P.WRIST_R, THREE.MathUtils.lerp(0.24, 0.46, hold) - tremble, THREE.MathUtils.lerp(-0.08, 0.5, hold), THREE.MathUtils.lerp(0.06, -0.08, hold));
-    set(out, P.ELBOW_L, THREE.MathUtils.lerp(-0.22, -0.32, hold), THREE.MathUtils.lerp(0.14, 0.42, hold), 0.02);
-    set(out, P.ELBOW_R, THREE.MathUtils.lerp(0.22, 0.32, hold), THREE.MathUtils.lerp(0.14, 0.42, hold), 0.02);
-    nudge(out, P.CHEST, 0, 0.02 * hold, 0.06 * hold);
-    nudge(out, P.HEAD, 0, 0.04 * hold, -0.05 * hold);
-    // one foot slightly forward, like a stance for the cameras
-    nudge(out, P.ANKLE_R, 0.02, 0, 0.14 * hold);
-    nudge(out, P.SHOULDER_L, 0, 0.02 * hold, 0);
-    nudge(out, P.SHOULDER_R, 0, 0.02 * hold, 0);
+  blurb: 'Lean back, arms wide, hold a breath — the silhouette that got trademarked.',
+  snap: 0.16,
+  act: 0.6,
+  balance: 0.9,
+  pose: mk([
+    [0, 0.64, -0.05], // head back
+    [0, 0.44, 0.06], // chest open
+    [0, 0, 0],
+    [-0.17, 0.4, 0],
+    [0.17, 0.4, 0],
+    [-0.32, 0.42, 0.02],
+    [0.32, 0.42, 0.02],
+    [-0.46, 0.5, -0.08], // arms wide and lifted
+    [0.46, 0.5, -0.08],
+    [-0.1, -0.4, 0.02],
+    [0.1, -0.4, 0.02],
+    [-0.11, -0.78, 0],
+    [0.13, -0.78, 0.14], // stance foot forward
+  ]),
+  forces: (_t, _dt, rag) => {
+    void _t;
+    void _dt;
+    // the lean is held, then released into a spring-back
+    rag.addForce(1, 0, 0, -1.6);
+    rag.addForce(0, 0, 0.8, -1.2);
   },
   tech: 0.2,
   exec: 0.25,
@@ -286,36 +281,33 @@ const dramaticPose: MoveDef = {
 const headstand: MoveDef = {
   id: 7,
   name: 'Headstand Attempt',
-  blurb: 'Inverted on head and hands, wobbling. She stood on her head at times.',
-  duration: 3.0,
-  failRoll: 0.55,
-  failRollFrom: 0.45,
-  planted: false,
-  balance: 0.15,
-  rootY: (u) => {
-    if (u < 0.22) return -0.14 * THREE.MathUtils.smoothstep(u, 0, 0.22);
-    if (u < 0.4) return THREE.MathUtils.lerp(-0.14, -0.24, THREE.MathUtils.smoothstep(u, 0.22, 0.4));
-    return -0.24 + 0.008 * Math.sin(u * 43);
-  },
-  pose: (u, time, out, aux) => {
-    void u;
-    // fully inverted: head and hands down in a tripod, legs up in the air
-    set(out, P.HEAD, 0, -0.5, 0);
-    set(out, P.CHEST, 0, -0.26, 0.02);
-    set(out, P.PELVIS, 0, 0, 0);
-    set(out, P.SHOULDER_L, -0.16, -0.22, 0.02);
-    set(out, P.SHOULDER_R, 0.16, -0.22, 0.02);
-    set(out, P.ELBOW_L, -0.24, -0.4, 0.06);
-    set(out, P.ELBOW_R, 0.24, -0.4, 0.06);
-    set(out, P.WRIST_L, -0.26, -0.48, 0.1);
-    set(out, P.WRIST_R, 0.26, -0.48, 0.1);
-    set(out, P.KNEE_L, -0.09, 0.38, 0.02);
-    set(out, P.KNEE_R, 0.09, 0.38, 0.02);
-    // the wobble: legs sway, and the sway is what ends it
-    const wob = Math.sin(time * 5.1 + aux.seed);
-    nudge(out, P.ANKLE_L, -0.11 + 0.07 * wob, 0.75, 0.04 + 0.05 * Math.cos(time * 4.3));
-    nudge(out, P.ANKLE_R, 0.11 + 0.07 * Math.sin(time * 5.1 + aux.seed + 1.7), 0.75, 0.04);
-    nudge(out, P.HEAD, 0.01 * wob, 0, 0);
+  blurb: 'Inverted on head and hands. The wobble is the move; the thump is the consequence.',
+  snap: 0.2,
+  act: 0.9,
+  inverted: true,
+  rootYOff: -0.24,
+  balance: 0.12,
+  carryBalance: 0.5,
+  pose: mk([
+    [0, -0.5, 0], // head down
+    [0, -0.26, 0.02],
+    [0, 0, 0],
+    [-0.16, -0.22, 0.02],
+    [0.16, -0.22, 0.02],
+    [-0.24, -0.4, 0.06],
+    [0.24, -0.4, 0.06],
+    [-0.26, -0.48, 0.1], // hands down in the tripod
+    [0.26, -0.48, 0.1],
+    [-0.09, 0.38, 0.02], // legs up
+    [0.09, 0.38, 0.02],
+    [-0.11, 0.75, 0.04],
+    [0.11, 0.75, 0.04],
+  ]),
+  forces: (t, _dt, rag, aux) => {
+    void _dt;
+    const wob = Math.sin(t * 5.1 + aux.seed);
+    rag.addForce(11, 2.5 * wob, 0, 2 * Math.cos(t * 4.3 + aux.seed));
+    rag.addForce(12, 2.5 * Math.sin(t * 5.1 + aux.seed + 1.7), 0, -1.5 * Math.sin(t * 3.7));
   },
   tech: 0.3,
   exec: 0.1,
@@ -326,27 +318,33 @@ const headstand: MoveDef = {
 const slowTurn: MoveDef = {
   id: 8,
   name: 'Slow Graceful Turn',
-  blurb: 'A full rotation in no hurry, arms rising like branches.',
-  duration: 3.8,
-  failRoll: 0.04,
+  blurb: 'A rotation in no hurry; the turn keeps going long after the press.',
+  snap: 0.16,
+  act: 0.3,
   planted: true,
-  rootYaw: (u) => TAU * (u * u * (3 - 2 * u)),
-  pose: (u, time, out, aux) => {
-    void time;
-    void aux;
-    const rise = THREE.MathUtils.smoothstep(u, 0.1, 0.6);
-    // arms drift up and out, palms to the sky
-    set(out, P.WRIST_L, THREE.MathUtils.lerp(-0.26, -0.2, rise), THREE.MathUtils.lerp(-0.05, 0.82, rise), THREE.MathUtils.lerp(0.08, 0.02, rise));
-    set(out, P.WRIST_R, THREE.MathUtils.lerp(0.26, 0.2, rise), THREE.MathUtils.lerp(-0.05, 0.82, rise), THREE.MathUtils.lerp(0.08, 0.02, rise));
-    set(out, P.ELBOW_L, THREE.MathUtils.lerp(-0.24, -0.22, rise), THREE.MathUtils.lerp(0.12, 0.6, rise), 0.02);
-    set(out, P.ELBOW_R, THREE.MathUtils.lerp(0.24, 0.22, rise), THREE.MathUtils.lerp(0.12, 0.6, rise), 0.02);
-    // weight shift through the turn
-    const shift = Math.sin(u * TAU * 2 + aux.seed);
-    nudge(out, P.PELVIS, 0.03 * shift, 0, 0);
-    nudge(out, P.CHEST, 0.02 * shift, 0.01, 0);
-    nudge(out, P.KNEE_L, 0, -0.015 * Math.abs(shift), 0);
-    nudge(out, P.KNEE_R, 0, -0.015 * Math.abs(shift), 0);
-    nudge(out, P.HEAD, 0, 0.03 * rise, 0.02);
+  balance: 0.9,
+  pose: mk([
+    [0, 0.64, 0.03],
+    [0, 0.44, 0.02],
+    [0, 0, 0],
+    [-0.17, 0.38, 0],
+    [0.17, 0.38, 0],
+    [-0.24, 0.36, 0.02],
+    [0.24, 0.36, 0.02],
+    [-0.22, 0.45, 0.05], // arms rising
+    [0.22, 0.45, 0.05],
+    [-0.1, -0.4, 0.02],
+    [0.1, -0.4, 0.02],
+    [-0.11, -0.78, 0],
+    [0.11, -0.78, 0],
+  ]),
+  impulse: (rag, dt) => {
+    rag.spinImpulse(2.4, dt);
+  },
+  forces: (_t, dt, rag) => {
+    void _t;
+    // a slow motor on the upper body: the turn builds, then carries and decays
+    rag.spinImpulse(2.5, dt, [0, 1, 3, 4, 5, 6, 7, 8]);
   },
   tech: 0.35,
   exec: 0.4,
@@ -357,38 +355,41 @@ const slowTurn: MoveDef = {
 const tantrumFlail: MoveDef = {
   id: 9,
   name: 'Tantrum Flail',
-  blurb: 'Everything at once, at the wrong tempo. The crowd loves it.',
-  duration: 2.6,
-  failRoll: 0.5,
-  planted: false,
-  rootY: (u) => {
-    void u;
-    return 0.05 * Math.abs(Math.sin(u * 21));
-  },
-  rootYaw: (u) => 0.35 * Math.sin(u * 13),
-  pose: (u, time, out, aux) => {
-    void u;
+  blurb: 'Everything at once, at the wrong tempo. The crowd loves it; the balance usually does not survive.',
+  snap: 0.12,
+  act: 0.7,
+  balance: 0.7,
+  pose: mk([
+    [0, 0.64, 0.03],
+    [0, 0.44, 0.02],
+    [0, 0, 0],
+    [-0.19, 0.42, 0],
+    [0.19, 0.42, 0],
+    [-0.26, 0.3, 0.06],
+    [0.26, 0.3, 0.06],
+    [-0.3, 0.35, 0.15], // mid-flail
+    [0.25, 0.2, -0.1],
+    [-0.1, -0.34, 0.08],
+    [0.1, -0.34, 0.08],
+    [-0.13, -0.7, 0.06],
+    [0.13, -0.7, 0.06],
+  ]),
+  impulse: (rag, dt, aux) => {
     const s = aux.seed;
-    const flail = (p: number, ax: number, ay: number, az: number, f1: number, f2: number) => {
-      const d = out[p];
-      if (!d) return;
-      d.x += ax * Math.sin(time * f1 + s);
-      d.y += ay * Math.sin(time * f2 + s * 2);
-      d.z += az * Math.cos(time * (f1 + f2) * 0.5 + s);
-    };
-    // arms everywhere, legs kicking, torso twisting
-    flail(P.WRIST_L, 0.3, 0.26, 0.2, 9.1, 12.7);
-    flail(P.WRIST_R, -0.3, 0.26, -0.2, 10.3, 8.9);
-    flail(P.ELBOW_L, 0.16, 0.14, 0.1, 7.7, 9.9);
-    flail(P.ELBOW_R, -0.16, 0.14, -0.1, 8.3, 7.1);
-    flail(P.KNEE_L, 0.06, 0.14, 0.12, 6.7, 8.1);
-    flail(P.KNEE_R, -0.06, 0.14, -0.12, 7.9, 6.3);
-    flail(P.ANKLE_L, 0.08, 0.16, 0.1, 6.7, 9.3);
-    flail(P.ANKLE_R, -0.08, 0.16, -0.1, 7.3, 8.7);
-    flail(P.CHEST, 0.05, 0.03, 0.04, 5.9, 7.7);
-    flail(P.HEAD, -0.04, 0.03, -0.03, 6.1, 5.3);
-    nudge(out, P.SHOULDER_L, 0, 0.03, 0);
-    nudge(out, P.SHOULDER_R, 0, 0.03, 0);
+    rag.addVelocity(7, -1.5 * Math.sin(s * 3), 1.4, 1.2 * Math.cos(s), dt);
+    rag.addVelocity(8, 1.5 * Math.cos(s * 5), 1.4, -1.2 * Math.sin(s), dt);
+    rag.addVelocity(11, -1.2 * Math.sin(s * 7), 1.0, 0, dt);
+    rag.addVelocity(12, 1.2 * Math.sin(s * 11), 1.0, 0, dt);
+    rag.addVelocity(0, 0.6 * Math.sin(s * 13), 0.8, 0, dt);
+  },
+  forces: (t, _dt, rag, aux) => {
+    void _dt;
+    const s = aux.seed;
+    rag.addForce(7, 6 * Math.sin(t * 9.1 + s), 5 * Math.sin(t * 12.7), 0);
+    rag.addForce(8, 6 * Math.sin(t * 10.3 + s + 2), 5 * Math.sin(t * 8.9 + 1), 0);
+    rag.addForce(1, 3 * Math.sin(t * 5.9 + s), 0, 2 * Math.cos(t * 7.7));
+    rag.addForce(11, 3 * Math.sin(t * 6.7), 0, 0);
+    rag.addForce(12, 3 * Math.sin(t * 7.3 + 1), 0, 0);
   },
   tech: 0.05,
   exec: 0.05,

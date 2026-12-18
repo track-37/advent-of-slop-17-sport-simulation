@@ -1,8 +1,10 @@
-// The controller that drives one ragdoll: idle breathing, move playback, collapse
-// and recovery. Choreography lives in moves.ts; this file owns the body state.
+// The controller that drives one ragdoll: idle breathing, impulse-move playback
+// (snap -> act -> carry), collapse and recovery. Choreography lives in moves.ts;
+// this file owns the body state. A move never holds a pose: the press snaps the
+// body in, fires its impulse, and then momentum carries until the body settles.
 import * as THREE from 'three';
 import { Ragdoll, P } from './ragdoll';
-import type { MoveDef } from './moves';
+import type { MoveDef, MoveAux } from './moves';
 
 export type DancerState = 'stand' | 'move' | 'fallen' | 'rise';
 
@@ -11,13 +13,13 @@ const HIP_Y = 0.78;
 export class Dancer {
   readonly ragdoll: Ragdoll;
   state: DancerState = 'stand';
-  readonly anchor = new THREE.Vector3(); // root position on the floor
+  readonly anchor = new THREE.Vector3();
   baseYaw = 0;
   yaw = 0;
   private move: MoveDef | null = null;
   private moveClock = 0;
-  private moveFailed = false;
-  private moveAnchor = new THREE.Vector3();
+  private impulseFired = false;
+  private finishFired = false;
   private fallenClock = 0;
   private riseClock = 0;
   private idleSeed = Math.random() * 100;
@@ -44,19 +46,13 @@ export class Dancer {
     return this.move;
   }
 
-  /** Start a move; returns false if the body cannot comply right now. */
+  /** Start a move. Any press during a move snaps straight into the new one. */
   startMove(move: MoveDef): boolean {
     if (this.state === 'fallen' || this.state === 'rise') return false;
-    if (this.state === 'move' && this.move) {
-      // allow cutting into a new move only past 60% of the current one
-      if (this.moveClock < this.move.duration * 0.6) return false;
-    }
     this.move = move;
     this.moveClock = 0;
-    this.moveFailed = false;
-    // moves that do not travel hold their spot: the anchor stays put for the
-    // whole move so the muscles have something to pull back to
-    this.moveAnchor.copy(this.anchor);
+    this.impulseFired = false;
+    this.finishFired = false;
     this.state = 'move';
     this.ragdoll.recover();
     this.onMoveStart?.(move);
@@ -75,6 +71,8 @@ export class Dancer {
 
   update(dt: number, time: number) {
     const r = this.ragdoll;
+    // facing follows the shoulder line, so spins turn the face and the shoes
+    this.yaw = this.bodyYaw();
     switch (this.state) {
       case 'stand':
         this.idlePose(time);
@@ -98,6 +96,17 @@ export class Dancer {
     r.yaw = this.yaw;
   }
 
+  private bodyYaw(): number {
+    const r = this.ragdoll;
+    const sl = r.parts[P.SHOULDER_L];
+    const sr = r.parts[P.SHOULDER_R];
+    if (sl === undefined || sr === undefined) return this.baseYaw;
+    const rx = sr.pos.x - sl.pos.x;
+    const rz = sr.pos.z - sl.pos.z;
+    if (rx * rx + rz * rz < 1e-6) return this.baseYaw;
+    return Math.atan2(-rz, rx);
+  }
+
   // ---- idle ----
 
   private idlePose(time: number) {
@@ -105,8 +114,6 @@ export class Dancer {
     const r = this.ragdoll;
     const pose = this.pose;
     const base = Ragdoll.standingPose();
-    // breathing + weight shift, written into a fresh record each call is wasteful;
-    // instead copy base then perturb
     for (const k of Object.keys(base)) {
       const idx = Number(k);
       const dst = pose[idx];
@@ -134,7 +141,6 @@ export class Dancer {
     add(P.KNEE_L, 0, 0.003 * Math.abs(sway), 0);
     add(P.KNEE_R, 0, 0.003 * Math.abs(sway), 0);
 
-    this.yaw = this.baseYaw + 0.08 * Math.sin(t * 0.21);
     // idle holds a fixed home spot; the pelvis may sway around it but not wander
     this.anchor.set(this.home.x, 0, this.home.z);
     this.applyPose(HIP_Y, this.yaw, 1);
@@ -143,7 +149,7 @@ export class Dancer {
     r.lean = 0;
   }
 
-  // ---- move playback ----
+  // ---- impulse-move playback: snap -> act -> carry ----
 
   private playMove(dt: number, time: number) {
     const move = this.move;
@@ -153,76 +159,117 @@ export class Dancer {
       return;
     }
     this.moveClock += dt;
-    const u = Math.min(1, this.moveClock / move.duration);
+    const t = this.moveClock;
+    const snapEnd = move.snap;
+    const actEnd = move.snap + move.act;
+    const inSnap = t < snapEnd;
+    const inAct = !inSnap && t < actEnd;
+    const inCarry = t >= actEnd;
 
-    // root motion
-    const hop = move.rootY ? move.rootY(u) : 0;
-    const yawDelta = move.rootYaw ? move.rootYaw(u) : 0;
-    this.yaw = this.baseYaw + yawDelta;
-    if (move.drift) {
-      const d = move.drift(u);
-      this.moveAnchor.x += d.x * dt;
-      this.moveAnchor.z += d.z * dt;
-      // keep the dancer inside the cypher
-      const rad = Math.hypot(this.moveAnchor.x, this.moveAnchor.z);
-      if (rad > 4.3) {
-        this.moveAnchor.x *= 4.3 / rad;
-        this.moveAnchor.z *= 4.3 / rad;
+    this.anchor.copy(this.home);
+
+    // A projectile is not posed mid-air: while an airborne move's body is
+    // genuinely flying (impulse = real velocity, pelvis off the ground), the
+    // pose muscles step aside and the body coasts ballistically. Pose muscles
+    // fighting the flight ate ~60% of every jump; landing re-engages them.
+    const pelvis = r.parts[P.PELVIS];
+    const flying = move.airborne === true && !inSnap && pelvis !== undefined && pelvis.pos.y > 0.6;
+    const rootY = HIP_Y + (move.rootYOff ?? 0);
+    const blend = inCarry
+      ? Math.min(1, Math.max(0, t - actEnd - (move.carryHold ?? 0)) / 0.4)
+      : 0;
+
+    if (flying) {
+      r.beginFrame(); // clear the muscle pool: pure verlet flight
+    } else {
+      // pose: the snap pose, easing into standing through the carry
+      const pose = this.pose;
+      const base = Ragdoll.standingPose();
+      for (const k of Object.keys(base)) {
+        const idx = Number(k);
+        const dst = pose[idx];
+        const mv = move.pose[idx];
+        const src = base[idx];
+        if (dst === undefined || src === undefined) continue;
+        if (mv !== undefined) dst.copy(mv);
+        else dst.copy(src);
+        if (blend > 0 && mv !== undefined) dst.lerp(src, blend);
       }
+
+      const hold = move.carryHold ?? 0;
+      const fl = move.finishLegs ?? 0;
+      const inGiveWay = t >= actEnd && t < actEnd + fl;
+      const mult = inSnap
+        ? 5
+        : inAct
+          ? (move.actStiff ?? 2.5)
+          : inGiveWay
+            ? 0
+            : t < actEnd + hold
+              ? 0.3
+              : 1;
+      const legScale = inGiveWay ? 0.15 : 1;
+      // damping softens once the impulse is live so momentum survives the pose
+      const kdScale = inSnap ? 1 : inAct ? 0.35 : 0.6;
+      this.applyPose(rootY, this.yaw, mult, false, kdScale, legScale);
     }
-    this.anchor.copy(this.moveAnchor);
+    r.planted = (move.planted ?? false) && !inAct && !flying;
+    const balSnap = move.balance ?? 1;
+    const balCarry = move.carryBalance ?? 1;
+    r.balance = inCarry ? balSnap + (balCarry - balSnap) * blend : balSnap;
+    r.lean = 0;
 
-    // pose
-    const pose = this.pose;
-    const base = Ragdoll.standingPose();
-    for (const k of Object.keys(base)) {
-      const idx = Number(k);
-      const dst = pose[idx];
-      const src = base[idx];
-      if (dst === undefined || src === undefined) continue;
-      dst.copy(src);
+    // impulse once at the act boundary, forces per substep inside it
+    if (inAct && !this.impulseFired) {
+      this.impulseFired = true;
+      move.impulse?.(r, dt, this.aux());
     }
-    move.pose(u, time, pose, {
-      anchor: this.anchor,
-      yaw: this.yaw,
-      seed: this.idleSeed,
-    });
+    if (inAct) move.forces?.(t - snapEnd, dt, r, this.aux());
+    if (t >= actEnd && !this.finishFired) {
+      this.finishFired = true;
+      move.finish?.(r, dt, this.aux());
+    }
 
-    const stiffness: Partial<Record<number, [number, number]>> = {};
-    this.applyPose(HIP_Y + hop, this.yaw, 1, stiffness);
-    r.planted = move.planted !== false && hop < 0.03;
-    r.balance = move.balance ?? 1;
-    r.lean = move.lean ? move.lean(u) : 0;
-
-    // failure: scripted moment or a random roll while dancing
-    const rollOk = move.failRollFrom === undefined || u >= move.failRollFrom;
-    if (!this.moveFailed && rollOk && move.failRoll !== undefined && Math.random() < move.failRoll * dt * 2) {
-      this.failMove(move);
+    // floored by the move's own momentum? (inverted moves judge on the pelvis)
+    if (t > snapEnd * 0.6 && this.isFloored(move)) {
+      const m = this.move;
+      this.move = null;
+      this.state = 'fallen';
+      this.fallenClock = 0;
+      r.collapse();
+      if (m !== null) {
+        this.onFall?.(m);
+        this.onMoveEnd?.(m, true);
+      }
       return;
     }
-    if (!this.moveFailed && move.failAt !== undefined && u >= move.failAt) {
-      this.failMove(move);
-      return;
-    }
 
-    if (u >= 1) {
+    // settled: back to idle, ready for the next press
+    if (inCarry && t > actEnd + 0.45 && r.speed() < 0.6 && !this.isFloored(move)) {
+      const m = this.move;
       this.move = null;
       this.state = 'stand';
       this.setHomeFromPelvis();
-      this.onMoveEnd?.(move, false);
+      if (m !== null) this.onMoveEnd?.(m, false);
     }
   }
 
-  private failMove(move: MoveDef) {
-    this.moveFailed = true;
+  private isFloored(move: MoveDef): boolean {
     const r = this.ragdoll;
-    const impulse = move.failImpulse ?? new THREE.Vector3(0.4, 0.25, 0.2);
-    this.move = null;
-    this.state = 'fallen';
-    this.fallenClock = 0;
-    r.collapse(impulse);
-    this.onFall?.(move);
-    this.onMoveEnd?.(move, true);
+    const pelvis = r.parts[P.PELVIS];
+    const chest = r.parts[P.CHEST];
+    const head = r.parts[P.HEAD];
+    if (pelvis === undefined) return false;
+    if (move.inverted) return pelvis.pos.y < 0.42;
+    return (
+      pelvis.pos.y < 0.34 ||
+      (chest !== undefined && chest.pos.y < 0.42) ||
+      (head !== undefined && head.pos.y < 0.34)
+    );
+  }
+
+  private aux(): MoveAux {
+    return { anchor: this.anchor, yaw: this.yaw, seed: this.idleSeed };
   }
 
   // ---- getting up ----
@@ -283,13 +330,14 @@ export class Dancer {
   }
 
   /** Write muscle targets for every joint from the current root-space pose. */
-  private applyPose(rootY: number, yaw: number, scale: number, stiffness?: Partial<Record<number, [number, number]>>) {
+  private applyPose(rootY: number, yaw: number, scale: number, skipPelvis = false, kdScale = 1, legScale = 1) {
     const r = this.ragdoll;
     r.beginFrame();
     const root = this._w.set(this.anchor.x, rootY, this.anchor.z);
     const cosY = Math.cos(yaw);
     const sinY = Math.sin(yaw);
     for (let i = 0; i < r.parts.length; i++) {
+      if (skipPelvis && i === P.PELVIS) continue;
       const off = this.pose[i];
       if (off === undefined) continue;
       // rotate the root-space offset by yaw
@@ -300,12 +348,11 @@ export class Dancer {
       );
       let kp = DEFAULT_KP[i] ?? 100;
       let kd = DEFAULT_KD[i] ?? 10;
-      const ov = stiffness?.[i];
-      if (ov) {
-        kp = ov[0];
-        kd = ov[1];
+      if (legScale !== 1 && i >= P.KNEE_L) {
+        kp *= legScale;
+        kd *= legScale;
       }
-      r.target(i, this._off, kp * scale, kd * scale);
+      r.target(i, this._off, kp * scale, kd * kdScale * scale);
     }
   }
 }

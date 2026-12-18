@@ -74,12 +74,14 @@ const clock = new BeatClock();
 const beatInfo = () => audio.beatInfo(() => clock.info());
 
 // dancer hooks -> battle + audio
+let fallCount = 0;
 player.onMoveStart = (move) => {
   audio.wake();
   audio.tick();
   ui.flashMove(move.id);
 };
 player.onFall = (move) => {
+  fallCount++;
   battle.onPlayerFall(move);
   audio.impact();
   if (Math.random() < 0.65) audio.boo();
@@ -200,6 +202,10 @@ requestAnimationFrame(frame);
     phase: battle.phase,
     pState: player.state,
     pMove: player.currentMove?.id ?? null,
+    pYaw: player.yaw,
+    falls: fallCount,
+    pHeadY: playerRag.parts[0]?.pos.y ?? -1,
+    pWristY: playerRag.parts[7]?.pos.y ?? -1,
     round: battle.round,
     clock: battle.roundClock,
     votes: battle.matchRounds,

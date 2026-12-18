@@ -15,16 +15,22 @@ court.
 
 The moves are hers, by name: kangaroo hop, the sprinkler, spin into fall, high kick,
 star jump, dramatic pose (the silhouette her legal team tried to trademark), headstand
-attempt, slow graceful turn and tantrum flail. Every move can fail: the body is a
-custom 3D ragdoll with PD "muscle" controllers, and when the muscles let go it is a
-pure ragdoll — Gang Beasts style — until she gets up, because she always got up.
+attempt, slow graceful turn and tantrum flail. Each press is an impulse move, not a
+choreography: the body snaps into the loaded pose (~0.15 s), the move fires its
+impulse/force script, then releases — and the momentum keeps going, "the movement
+after running just keeps going", until the body settles on its own. A move that ends
+on the floor (the spin, the headstand attempt) ends there because its own momentum
+overbalanced her, never because a die roll said so; the body is a custom 3D ragdoll
+with PD "muscle" controllers, and when the muscles let go it is a pure ragdoll — Gang
+Beasts style — until she gets up, because she always got up.
 
 ## What is here
 
 - `index.html`, `src/main.ts`: the page and the fixed-substep loop.
 - `src/ragdoll.ts`: verlet particles, bone and joint-range constraints, muscle layer.
-- `src/dancer.ts`: idle, move playback, collapse and recovery.
-- `src/moves.ts`: the nine-move repertoire as choreography.
+- `src/dancer.ts`: idle, snap→act→carry move playback, ballistic flight, collapse and recovery.
+- `src/moves.ts`: the nine-move repertoire as impulse moves — snap poses, impulse and
+  force scripts, finish launches; judging profiles per move.
 - `src/battle.ts`, `src/judges.ts`: rounds, the five official criteria, the jury.
 - `src/arena.ts`: the venue — grey court, lavender floor graphics, violet judges' desk.
 - `src/audio.ts`: all-synth 100 BPM breakbeat, crowd bed and SFX. No samples.
@@ -50,8 +56,8 @@ the page is an original recreation:
 ## How it was made
 
 - Model: Qwen4 35B A3B (Basalt NVFP4), agent: OpenCode.
-- Tokens for the day-17 session at the final push:
-  530,195 in / 158,309 out / 5,317 reasoning / 30,645,201 cache-read.
+- Tokens for the day-17 session at the round-5 push:
+  1,077,317 in / 272,276 out / 5,317 reasoning / 65,885,234 cache-read.
 - Rendering: three.js r187, one scene, ACES tone mapping, two shadow-casting spots.
 - Physics: hand-rolled verlet stack at 120 Hz substeps (particles, distance and
   joint-range constraints, PD muscles per joint) — no physics engine, so the muscle

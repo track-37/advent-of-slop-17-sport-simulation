@@ -238,6 +238,47 @@ export class Ragdoll {
     this.planted = true;
   }
 
+  // ---- impulse API (used by move scripts) ----
+
+  /** Instant velocity change on one particle; dt is the simulation substep. */
+  addVelocity(p: number, vx: number, vy: number, vz: number, dt: number) {
+    const part = this.parts[p];
+    if (part === undefined) return;
+    part.prev.x -= vx * dt;
+    part.prev.y -= vy * dt;
+    part.prev.z -= vz * dt;
+  }
+
+  /** Instant velocity change on the whole body (a jump moves all of it). */
+  addAllVelocity(vx: number, vy: number, vz: number, dt: number) {
+    for (let i = 0; i < this.parts.length; i++) this.addVelocity(i, vx, vy, vz, dt);
+  }
+
+  /** Tangential velocity around Y through the pelvis: makes the body turn.
+   *  With `ids`, only those particles turn (a twist between body parts). */
+  spinImpulse(omega: number, dt: number, ids?: readonly number[]) {
+    const pelvis = this.parts[P.PELVIS];
+    if (pelvis === undefined) return;
+    for (let i = 0; i < this.parts.length; i++) {
+      if (ids !== undefined && !ids.includes(i)) continue;
+      const part = this.parts[i];
+      if (part === undefined) continue;
+      const rx = part.pos.x - pelvis.pos.x;
+      const rz = part.pos.z - pelvis.pos.z;
+      part.prev.x -= omega * rz * dt;
+      part.prev.z += omega * rx * dt;
+    }
+  }
+
+  /** Acceleration for this substep, on top of gravity and muscles. */
+  addForce(p: number, ax: number, ay: number, az: number) {
+    const part = this.parts[p];
+    if (part === undefined) return;
+    part.acc.x += ax;
+    part.acc.y += ay;
+    part.acc.z += az;
+  }
+
   // ---- simulation ----
 
   step(dt: number) {
@@ -268,14 +309,19 @@ export class Ragdoll {
         const tx = pelvis.pos.x + leanSin * sinY * 0.44;
         const ty = pelvis.pos.y + Math.cos(this.lean) * 0.44;
         const tz = pelvis.pos.z + leanSin * cosY * 0.44;
+        // damping is RELATIVE to the pelvis: the spring fights lean, not a
+        // ballistic jump — absolute damping would eat every impulse mid-flight
         const cvx = (chest.pos.x - chest.prev.x) / dt;
         const cvy = (chest.pos.y - chest.prev.y) / dt;
         const cvz = (chest.pos.z - chest.prev.z) / dt;
+        const pvx = (pelvis.pos.x - pelvis.prev.x) / dt;
+        const pvy = (pelvis.pos.y - pelvis.prev.y) / dt;
+        const pvz = (pelvis.pos.z - pelvis.prev.z) / dt;
         const kp = 260 * this.balance;
         const kd = 14 * this.balance;
-        const ax = kp * (tx - chest.pos.x) - kd * cvx;
-        const ay = kp * (ty - chest.pos.y) - kd * cvy;
-        const az = kp * (tz - chest.pos.z) - kd * cvz;
+        const ax = kp * (tx - chest.pos.x) - kd * (cvx - pvx);
+        const ay = kp * (ty - chest.pos.y) - kd * (cvy - pvy);
+        const az = kp * (tz - chest.pos.z) - kd * (cvz - pvz);
         chest.acc.x += ax;
         chest.acc.y += ay;
         chest.acc.z += az;
@@ -289,9 +335,10 @@ export class Ragdoll {
           const hx = chest.pos.x + leanSin * sinY * 0.2;
           const hy = chest.pos.y + 0.2;
           const hz = chest.pos.z + leanSin * cosY * 0.2;
-          head.acc.x += 90 * (hx - head.pos.x) - 8 * ((head.pos.x - head.prev.x) / dt);
-          head.acc.y += 90 * (hy - head.pos.y) - 8 * ((head.pos.y - head.prev.y) / dt);
-          head.acc.z += 90 * (hz - head.pos.z) - 8 * ((head.pos.z - head.prev.z) / dt);
+          // head spring damps head-relative-to-chest, same reasoning
+          head.acc.x += 90 * (hx - head.pos.x) - 8 * ((head.pos.x - head.prev.x) / dt - cvx);
+          head.acc.y += 90 * (hy - head.pos.y) - 8 * ((head.pos.y - head.prev.y) / dt - cvy);
+          head.acc.z += 90 * (hz - head.pos.z) - 8 * ((head.pos.z - head.prev.z) / dt - cvz);
         }
         void cosY;
         void sinY;
