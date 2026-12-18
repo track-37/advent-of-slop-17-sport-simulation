@@ -1,17 +1,21 @@
-// Page entry: canvas, arena, two dancers, the fixed-substep loop and the beat clock.
+// Page entry: canvas, arena, the dancer, the battle state machine, the broadcast
+// HUD and the all-synth audio. Fixed-substep loop; rAF wrapped so one throw cannot
+// kill the page.
 import * as THREE from 'three';
 import { Arena } from './arena';
 import { Dancer } from './dancer';
 import { Ragdoll } from './ragdoll';
-import { MOVES, moveById } from './moves';
+import { moveById } from './moves';
+import { Battle } from './battle';
+import { UI } from './ui';
+import { AudioEngine } from './audio';
 
 const app = document.querySelector<HTMLElement>('#app');
 if (app === null) throw new Error('Missing #app in index.html');
 
-// ---- page chrome ----
 const style = document.createElement('style');
 style.textContent = `
-  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #070a12; }
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #17142a; }
   #app { position: fixed; inset: 0; }
   #stage { display: block; width: 100%; height: 100%; touch-action: none; }
   .title-card {
@@ -21,22 +25,6 @@ style.textContent = `
   }
   .title-card small { display: block; font-weight: 400; text-transform: none; letter-spacing: 0;
     color: #9aa3b2; font-size: 11px; }
-  .move-legend {
-    position: fixed; left: 50%; bottom: calc(8px + env(safe-area-inset-bottom)); transform: translateX(-50%);
-    z-index: 5; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; max-width: 96vw;
-    padding: 6px 8px; background: rgba(10, 13, 20, 0.72); border: 1px solid rgba(217, 180, 74, 0.25);
-    border-radius: 10px; backdrop-filter: blur(4px);
-  }
-  .move-legend button {
-    flex: none; display: flex; align-items: center; gap: 6px; border: 0; border-radius: 6px;
-    background: rgba(255,255,255,0.06); color: #e8e4da; padding: 5px 8px; cursor: pointer;
-    font: 500 11px/1.2 system-ui, sans-serif;
-  }
-  .move-legend button b {
-    display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 4px;
-    background: #d9b44a; color: #14100a; font-size: 10px;
-  }
-  .move-legend button:active { background: rgba(217, 180, 74, 0.3); }
 `;
 document.head.append(style);
 
@@ -48,35 +36,6 @@ const title = document.createElement('div');
 title.className = 'title-card';
 title.innerHTML = `Olympic Breaking — Sport Simulation<small>Round robin · Place de la Concorde · you are the Australian b-girl</small>`;
 app.append(title);
-
-const legend = document.createElement('div');
-legend.className = 'move-legend';
-for (const m of MOVES) {
-  const b = document.createElement('button');
-  b.type = 'button';
-  b.innerHTML = `<b>${m.id}</b> ${m.name}`;
-  b.addEventListener('click', () => {
-    audio.wake();
-    player.startMove(m);
-  });
-  legend.append(b);
-}
-app.append(legend);
-
-// ---- audio placeholder (real synth engine lands with the battle layer) ----
-const audio = {
-  ctx: null as AudioContext | null,
-  wake() {
-    if (this.ctx === null) {
-      try {
-        this.ctx = new AudioContext();
-      } catch {
-        this.ctx = null;
-      }
-    }
-    void this.ctx?.resume();
-  },
-};
 
 // ---- world ----
 const arena = new Arena(canvas);
@@ -95,32 +54,96 @@ const PLAYER_KIT = {
 const playerRag = new Ragdoll(arena.scene, new THREE.Vector3(0, 0, 0), 0.12, PLAYER_KIT);
 const player = new Dancer(playerRag, 0, 0, 0.12);
 
-// ---- beat clock (audio engine will take over scheduling later) ----
+// ---- audio + battle + hud ----
+const audio = new AudioEngine();
+const battle = new Battle();
+const ui = new UI(app);
+
 class BeatClock {
   readonly bpm = 100;
   private t0 = performance.now() / 1000;
   time(): number {
     return performance.now() / 1000 - this.t0;
   }
-  beat(): number {
-    return this.time() * (this.bpm / 60);
-  }
   info() {
-    const b = this.beat();
+    const b = this.time() * (this.bpm / 60);
     return { phase: b % 1, beat: b, bar: Math.floor(b / 4) % 4 };
   }
 }
 const clock = new BeatClock();
+const beatInfo = () => audio.beatInfo(() => clock.info());
 
-// ---- input ----
+// dancer hooks -> battle + audio
+player.onMoveStart = (move) => {
+  audio.wake();
+  audio.tick();
+  ui.flashMove(move.id);
+};
+player.onFall = (move) => {
+  battle.onPlayerFall(move);
+  audio.impact();
+  if (Math.random() < 0.65) audio.boo();
+  arena.cheer(0.45);
+};
+player.onMoveEnd = (move, failed) => {
+  if (!failed && (move.id === 1 || move.id === 5)) audio.thud();
+};
+
+// input: physical keypad 1-9 and the on-screen legend / mobile pad
+const handleKey = (n: number) => {
+  if (battle.phase !== 'dance') return;
+  const mv = moveById(n);
+  if (mv === undefined) return;
+  if (!player.startMove(mv)) return;
+  battle.onPlayerMove(mv, battle.isOnBeat(beatInfo().phase));
+};
+ui.onKey = handleKey;
 window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
   const n = Number(e.key);
-  if (Number.isInteger(n) && n >= 1 && n <= 9) {
+  if (Number.isInteger(n) && n >= 1 && n <= 9) handleKey(n);
+});
+
+// battle phase hooks
+battle.onPhase = (p) => {
+  ui.setPhase(p, battle);
+  title.style.display = p === 'title' || p === 'intro' ? 'block' : 'none';
+  if (p === 'dance') {
     audio.wake();
-    const mv = moveById(n);
-    if (mv !== undefined) player.startMove(mv);
+    audio.startCrowd();
+    audio.startMusic();
+    audio.duckMusic(1);
+  } else if (p === 'verdict') {
+    audio.buzzer();
+    audio.duckMusic(0.35);
+  } else if (p === 'result' || p === 'final') {
+    audio.stopMusic();
   }
+};
+battle.onVerdict = (votes) => {
+  const p = votes.filter((v) => v === 1).length;
+  const r = votes.filter((v) => v === -1).length;
+  ui.revealVotes(votes, battle.rival.name);
+  audio.sting(p >= r);
+  if (p > r) {
+    audio.cheer();
+    arena.cheer(0.7);
+  }
+};
+ui.onStart = () => {
+  audio.wake();
+  battle.beginMatch(0);
+};
+ui.onBeginRound = () => battle.beginRound();
+ui.onAdvance = () => battle.advance();
+ui.onAfterResult = (next) => battle.afterResult(next);
+ui.setPhase('title', battle);
+title.style.display = 'block';
+
+// touch: tapping the court opens the custom keypad during a round
+canvas.addEventListener('pointerdown', (e) => {
+  if (e.pointerType !== 'touch') return;
+  if (battle.phase === 'dance') ui.openKeypad();
 });
 
 // ---- resize (canvas box drives everything; 100vh is a trap on mobile) ----
@@ -131,7 +154,7 @@ window.addEventListener('resize', doResize);
 window.visualViewport?.addEventListener('resize', doResize);
 doResize();
 
-// ---- main loop: fixed substeps, rAF wrapped so one throw cannot kill it ----
+// ---- main loop ----
 let last = performance.now();
 let physAcc = 0;
 const SUB = 1 / 120;
@@ -142,6 +165,8 @@ function frame(now: number) {
     let dt = (now - last) / 1000;
     last = now;
     if (dt > 0.1) dt = 0.1;
+    const bi = beatInfo();
+    battle.update(dt);
     physAcc += dt;
     let steps = 0;
     const t = clock.time();
@@ -153,8 +178,12 @@ function frame(now: number) {
     }
     if (steps >= 10) physAcc = 0;
     playerRag.syncMeshes();
-    arena.update(dt, clock.info());
+    // live judge sliders in the scene mirror the jury model
+    for (let i = 0; i < 9; i++) arena.setJudgeLean(i, battle.jury.leans[i] ?? 0);
+    arena.update(dt, bi);
     arena.render();
+    audio.update();
+    ui.updateHud(battle, bi.phase);
   } catch (err) {
     (window as unknown as Record<string, unknown>).lastFrameError = err instanceof Error ? err.stack : String(err);
   }
@@ -163,26 +192,29 @@ requestAnimationFrame(frame);
 
 // ---- debug handle for headless verification ----
 (window as unknown as Record<string, unknown>).raygun = {
-  version: '0.2.0',
+  version: '0.3.0',
   arena,
   player,
-  moves: MOVES,
+  battle,
   state: () => ({
+    phase: battle.phase,
     pState: player.state,
     pMove: player.currentMove?.id ?? null,
+    round: battle.round,
+    clock: battle.roundClock,
+    votes: battle.matchRounds,
     pelvis: playerRag.parts[2]?.pos.toArray(),
-    chestY: playerRag.parts[1]?.pos.y,
-    beat: clock.beat(),
+    beat: beatInfo().beat,
     lastFrameError: (window as unknown as Record<string, unknown>).lastFrameError ?? null,
   }),
-  forceMove: (n: number) => {
-    const mv = moveById(n);
-    return mv !== undefined ? player.startMove(mv) : false;
-  },
+  forceMove: (n: number) => handleKey(n),
   forceFall: () => player.forceFall(),
   setCam: (x: number, y: number, z: number, tx: number, ty: number, tz: number) => {
     arena.freeCam = true;
     arena.camera.position.set(x, y, z);
     arena.camera.lookAt(tx, ty, tz);
+  },
+  skipRound: () => {
+    battle.roundClock = 59.5;
   },
 };
