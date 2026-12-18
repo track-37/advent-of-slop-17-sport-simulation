@@ -118,14 +118,14 @@ battle.onPhase = (p) => {
   } else if (p === 'verdict') {
     audio.buzzer();
     audio.duckMusic(0.35);
-  } else if (p === 'result' || p === 'final') {
+  } else if (p === 'result') {
     audio.stopMusic();
   }
 };
 battle.onVerdict = (votes) => {
   const p = votes.filter((v) => v === 1).length;
   const r = votes.filter((v) => v === -1).length;
-  ui.revealVotes(votes, battle.rival.name);
+  ui.revealVotes(votes, battle.field[0]?.name ?? 'the field');
   audio.sting(p >= r);
   if (p > r) {
     audio.cheer();
@@ -206,9 +206,9 @@ requestAnimationFrame(frame);
     falls: fallCount,
     pHeadY: playerRag.parts[0]?.pos.y ?? -1,
     pWristY: playerRag.parts[7]?.pos.y ?? -1,
-    round: battle.round,
+    place: battle.place,
     clock: battle.roundClock,
-    votes: battle.matchRounds,
+    votes: battle.roundVotes,
     pelvis: playerRag.parts[2]?.pos.toArray(),
     beat: beatInfo().beat,
     lastFrameError: (window as unknown as Record<string, unknown>).lastFrameError ?? null,

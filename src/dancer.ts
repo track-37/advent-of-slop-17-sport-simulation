@@ -9,6 +9,9 @@ import type { MoveDef, MoveAux } from './moves';
 export type DancerState = 'stand' | 'move' | 'fallen' | 'rise';
 
 const HIP_Y = 0.78;
+const SIM_DT = 1 / 120;
+/** how far a move may leave her from the centre spot before idle walks back */
+const DRIFT_RADIUS = 1.3;
 
 export class Dancer {
   readonly ragdoll: Ragdoll;
@@ -24,6 +27,8 @@ export class Dancer {
   private riseClock = 0;
   private idleSeed = Math.random() * 100;
   private home = new THREE.Vector3();
+  private center = new THREE.Vector3();
+  private floorGrace = 0;
   private pose: Record<number, THREE.Vector3> = Ragdoll.standingPose();
   private _w = new THREE.Vector3();
   private _off = new THREE.Vector3();
@@ -37,6 +42,7 @@ export class Dancer {
     this.ragdoll = ragdoll;
     this.anchor.set(x, 0, z);
     this.home.set(x, 0, z);
+    this.center.set(x, 0, z);
     this.baseYaw = yaw;
     this.yaw = yaw;
     ragdoll.resetStanding(x, z, yaw);
@@ -48,13 +54,22 @@ export class Dancer {
 
   /** Start a move. Any press during a move snaps straight into the new one. */
   startMove(move: MoveDef): boolean {
-    if (this.state === 'fallen' || this.state === 'rise') return false;
+    // every press interrupts: even mid-tumble or mid-rise the next move takes
+    // over at once — a pop impulse stands her up and a short floor grace keeps
+    // the collapse check from re-triggering while she is still scrambled up
+    const wasDown = this.state === 'fallen' || this.state === 'rise';
+    const pelvis = this.ragdoll.parts[P.PELVIS];
+    if (pelvis !== undefined) this.home.set(pelvis.pos.x, 0, pelvis.pos.z);
     this.move = move;
     this.moveClock = 0;
     this.impulseFired = false;
     this.finishFired = false;
     this.state = 'move';
     this.ragdoll.recover();
+    if (wasDown) {
+      this.ragdoll.addAllVelocity(0, 2.0, 0, SIM_DT);
+      this.floorGrace = 0.5;
+    }
     this.onMoveStart?.(move);
     return true;
   }
@@ -75,7 +90,7 @@ export class Dancer {
     this.yaw = this.bodyYaw();
     switch (this.state) {
       case 'stand':
-        this.idlePose(time);
+        this.idlePose(dt, time);
         break;
       case 'move':
         this.playMove(dt, time);
@@ -109,8 +124,18 @@ export class Dancer {
 
   // ---- idle ----
 
-  private idlePose(time: number) {
+  private idlePose(dt: number, time: number) {
     const t = time + this.idleSeed;
+    // a move left her off-centre: step back toward the centre spot while idle,
+    // so wander never accumulates into a corner
+    const ox = this.home.x - this.center.x;
+    const oz = this.home.z - this.center.z;
+    const od = Math.hypot(ox, oz);
+    if (od > 0.22) {
+      const k = Math.min(1, dt * 0.9);
+      this.home.x -= ox * k;
+      this.home.z -= oz * k;
+    }
     const r = this.ragdoll;
     const pose = this.pose;
     const base = Ragdoll.standingPose();
@@ -231,7 +256,9 @@ export class Dancer {
     }
 
     // floored by the move's own momentum? (inverted moves judge on the pelvis)
-    if (t > snapEnd * 0.6 && this.isFloored(move)) {
+    // floorGrace: a press from the floor scrambles her up — do not re-fall mid-scramble
+    this.floorGrace = Math.max(0, this.floorGrace - dt);
+    if (this.floorGrace <= 0 && t > snapEnd * 0.6 && this.isFloored(move)) {
       const m = this.move;
       this.move = null;
       this.state = 'fallen';
@@ -326,7 +353,16 @@ export class Dancer {
 
   private setHomeFromPelvis() {
     const pelvis = this.ragdoll.parts[P.PELVIS];
-    if (pelvis) this.home.set(pelvis.pos.x, 0, pelvis.pos.z);
+    if (pelvis === undefined) return;
+    // clamp the drift radius so no sequence of moves walks her off the court
+    let dx = pelvis.pos.x - this.center.x;
+    let dz = pelvis.pos.z - this.center.z;
+    const d = Math.hypot(dx, dz);
+    if (d > DRIFT_RADIUS) {
+      dx *= DRIFT_RADIUS / d;
+      dz *= DRIFT_RADIUS / d;
+    }
+    this.home.set(this.center.x + dx, 0, this.center.z + dz);
   }
 
   /** Write muscle targets for every joint from the current root-space pose. */

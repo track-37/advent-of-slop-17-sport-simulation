@@ -196,10 +196,14 @@ const highKick: MoveDef = {
     [-0.11, -0.78, 0],
     [0.12, -0.35, 0.3],
   ]),
-  impulse: (rag, dt) => {
-    rag.addVelocity(12, 0, 2.6, 1.8, dt); // kicking ankle
-    rag.addVelocity(10, 0, 1.8, 1.2, dt); // kicking knee
-    rag.addVelocity(1, 0, 0, -0.7, dt); // torso answers
+  impulse: (rag, dt, aux) => {
+    // directions in body space: forward = (sin yaw, cos yaw); a world-space
+    // push would drift her backwards whenever she faced another way
+    const s = Math.sin(aux.yaw);
+    const c = Math.cos(aux.yaw);
+    rag.addVelocity(12, 1.8 * s, 2.6, 1.8 * c, dt); // kicking ankle
+    rag.addVelocity(10, 1.2 * s, 1.8, 1.2 * c, dt); // kicking knee
+    rag.addVelocity(1, -0.7 * s, 0, -0.7 * c, dt); // torso answers
   },
   tech: 0.3,
   exec: 0.25,
@@ -265,12 +269,14 @@ const dramaticPose: MoveDef = {
     [-0.11, -0.78, 0],
     [0.13, -0.78, 0.14], // stance foot forward
   ]),
-  forces: (_t, _dt, rag) => {
+  forces: (_t, _dt, rag, aux) => {
     void _t;
     void _dt;
-    // the lean is held, then released into a spring-back
-    rag.addForce(1, 0, 0, -1.6);
-    rag.addForce(0, 0, 0.8, -1.2);
+    // the lean is held in body space (backwards = -forward), then released
+    const s = Math.sin(aux.yaw);
+    const c = Math.cos(aux.yaw);
+    rag.addForce(1, -1.6 * s, 0, -1.6 * c);
+    rag.addForce(0, -1.2 * s, 0.8, -1.2 * c);
   },
   tech: 0.2,
   exec: 0.25,

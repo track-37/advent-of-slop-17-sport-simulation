@@ -1,45 +1,58 @@
-// The match: three 60-second rounds against one rival at a time, three rivals in
-// the round robin. The Australian is the only breaker on the court; the rivals'
-// rounds are simulated from their profiles and judged against hers.
+// The match: one 60-second round decides everything — one and done. The nine
+// judges watch her round live; the three rivals dance the same round off-court,
+// simulated from their profiles, and at the buzzer she is placed against them.
 import { emptyPerf, impression, playerImpression, Jury, RIVALS } from './judges';
 import type { PlayerRoundPerf, RivalProfile } from './judges';
 import type { MoveDef } from './moves';
 
-export type Phase = 'title' | 'intro' | 'dance' | 'verdict' | 'result' | 'final';
+export type Phase = 'title' | 'intro' | 'dance' | 'verdict' | 'result';
 
 export const ROUND_LENGTH = 60;
 
+export interface FieldEntry {
+  name: string;
+  flag: string;
+  score: number;
+}
+
 export class Battle {
   phase: Phase = 'title';
-  rivalIndex = 0;
-  round = 0; // 0-based within the current match
   roundClock = 0;
   perf: PlayerRoundPerf = emptyPerf();
   jury = new Jury();
   roundVotes: number[] = [];
-  matchRounds: { player: number; rival: number }[] = [];
+  /** final placing 1..4, filled at the buzzer */
+  place = 0;
+  field: FieldEntry[] = [];
   totals = { moves: 0, falls: 0, onBeat: 0, attempts: 0, votes: 0, judgeVotes: 0 };
-  private rivalImpLive = 0.35;
+  private leaderImpLive = 0.3;
 
   // hooks wired by main
   onPhase: ((p: Phase) => void) | null = null;
   onVerdict: ((votes: number[]) => void) | null = null;
   onRoundEnd: (() => void) | null = null;
 
-  get rival(): RivalProfile {
-    const r = RIVALS[this.rivalIndex % RIVALS.length];
-    if (r === undefined) throw new Error('no rival');
-    return r;
+  /** the rival whose simulated round is currently the one to beat */
+  get leader(): RivalProfile {
+    let best: RivalProfile | undefined;
+    let bestImp = -1;
+    RIVALS.forEach((r, i) => {
+      const imp = this.rivalImp(i);
+      if (imp > bestImp) {
+        bestImp = imp;
+        best = r;
+      }
+    });
+    if (best === undefined) throw new Error('no rivals');
+    return best;
   }
 
-  get matchWins(): { player: number; rival: number } {
-    let p = 0;
-    let r = 0;
-    for (const m of this.matchRounds) {
-      if (m.player > m.rival) p++;
-      else if (m.rival > m.player) r++;
-    }
-    return { player: p, rival: r };
+  private rivalImp(i: number): number {
+    const r = RIVALS[i];
+    if (r === undefined) return 0.3;
+    const u = Math.min(1, this.roundClock / ROUND_LENGTH);
+    const ramp = Math.pow(u, 1.6);
+    return 0.35 + (impression(r) - 0.35) * ramp + 0.02 * Math.sin(this.roundClock * 0.9 + i * 2.1);
   }
 
   private setPhase(p: Phase) {
@@ -47,10 +60,7 @@ export class Battle {
     this.onPhase?.(p);
   }
 
-  beginMatch(rivalIndex: number) {
-    this.rivalIndex = rivalIndex;
-    this.round = 0;
-    this.matchRounds = [];
+  beginMatch(_rivalIndex: number) {
     this.setPhase('intro');
   }
 
@@ -58,7 +68,7 @@ export class Battle {
     this.roundClock = 0;
     this.perf = emptyPerf();
     this.jury.reset();
-    this.rivalImpLive = 0.3;
+    this.leaderImpLive = 0.3;
     this.setPhase('dance');
   }
 
@@ -82,53 +92,45 @@ export class Battle {
   update(dt: number) {
     if (this.phase !== 'dance') return;
     this.roundClock += dt;
-    const u = Math.min(1, this.roundClock / ROUND_LENGTH);
 
-    // the rival's round, simulated: a ramp with landed moves
-    const rival = this.rival;
-    const target = impression(rival);
-    const ramp = Math.pow(u, 1.6);
-    this.rivalImpLive = 0.35 + (target - 0.35) * ramp + 0.02 * Math.sin(this.roundClock * 0.9);
+    // the live bar to beat: whoever's simulated round is currently ahead
+    let leadImp = -1;
+    RIVALS.forEach((_r, i) => {
+      const imp = this.rivalImp(i);
+      if (imp > leadImp) leadImp = imp;
+    });
+    this.leaderImpLive = leadImp;
 
     const playerImp = playerImpression(this.perf);
-    this.jury.update(dt, playerImp, this.rivalImpLive);
+    this.jury.update(dt, playerImp, this.leaderImpLive);
 
     if (this.roundClock >= ROUND_LENGTH) {
       this.roundClock = ROUND_LENGTH;
       this.roundVotes = this.jury.votes();
       const p = this.roundVotes.filter((v) => v === 1).length;
-      const r = this.roundVotes.filter((v) => v === -1).length;
-      this.matchRounds.push({ player: p, rival: r });
       this.totals.votes += p;
       this.totals.judgeVotes += 9;
+      // one round, one placing: her impression against the three simulated rounds
+      this.field = RIVALS.map((r) => ({ name: r.name, flag: r.flag, score: impression(r) }));
+      this.field.push({ name: 'Raygun', flag: '🇦', score: playerImp });
+      this.field.sort((a, b) => b.score - a.score);
+      this.place = this.field.findIndex((f) => f.name === 'Raygun') + 1;
       this.onRoundEnd?.();
       this.setPhase('verdict');
       this.onVerdict?.(this.roundVotes);
     }
   }
 
-  /** After the verdict card is dismissed: next round or the match result. */
+  /** After the verdict card is dismissed: the placing. One round, one and done. */
   advance() {
     if (this.phase !== 'verdict') return;
-    if (this.round < 2) {
-      this.round++;
-      this.setPhase('intro');
-    } else {
-      this.setPhase('result');
-    }
+    this.setPhase('result');
   }
 
   afterResult(next: 'rival' | 'restart') {
-    if (next === 'restart') {
-      this.totals = { moves: 0, falls: 0, onBeat: 0, attempts: 0, votes: 0, judgeVotes: 0 };
-      this.beginMatch(0);
-      return;
-    }
-    if (this.rivalIndex >= RIVALS.length - 1) {
-      this.setPhase('final');
-    } else {
-      this.beginMatch(this.rivalIndex + 1);
-    }
+    if (next !== 'restart') return; // single round: there is no next rival
+    this.totals = { moves: 0, falls: 0, onBeat: 0, attempts: 0, votes: 0, judgeVotes: 0 };
+    this.beginMatch(0);
   }
 
   /** Musicality: how close to the beat this press was. */

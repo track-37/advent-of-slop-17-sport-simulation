@@ -4,6 +4,7 @@
 import { MOVES } from './moves';
 import type { Battle, Phase } from './battle';
 import { ROUND_LENGTH } from './battle';
+import { RIVALS } from './judges';
 import type { RivalProfile } from './judges';
 
 const css = `
@@ -18,10 +19,7 @@ const css = `
   .match-card .vs .you { color: #ffd75e; }
   .match-card .meta { display: flex; align-items: center; gap: 10px; font: 500 11px/1 system-ui; color: #b9b6da; }
   .match-card .timer { font: 700 20px/1 ui-monospace, monospace; color: #eceaf4; min-width: 44px; }
-  .match-card .pips { display: flex; gap: 4px; }
-  .match-card .pips i { width: 8px; height: 8px; border-radius: 50%; background: rgba(255,255,255,0.22); }
-  .match-card .pips i.win { background: #ffd75e; }
-  .match-card .pips i.loss { background: #7a7a8c; }
+  .match-card .rnd { font: 600 10px/1 system-ui; letter-spacing: 0.08em; color: #b9b6da; }
   .beat-dot { width: 8px; height: 8px; border-radius: 50%; background: #b9b6da; transform: scale(1); }
   .jury-strip {
     position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: none; gap: 5px;
@@ -114,7 +112,7 @@ export class UI {
   private legend: HTMLDivElement;
   private vsEl: HTMLSpanElement;
   private timerEl: HTMLSpanElement;
-  private pipsEl: HTMLDivElement;
+  private rndEl: HTMLSpanElement;
   private beatEl: HTMLDivElement;
   private chipsEl: HTMLDivElement | null = null;
   private coarse: boolean;
@@ -139,11 +137,11 @@ export class UI {
     this.matchCard = document.createElement('div');
     this.matchCard.className = 'match-card panel';
     this.matchCard.innerHTML = `<div class="vs"></div>
-      <div class="meta"><span class="timer"></span><span class="pips"></span><span class="beat-dot"></span><span class="rnd"></span></div>`;
+      <div class="meta"><span class="timer"></span><span class="beat-dot"></span><span class="rnd"></span></div>`;
     this.root.append(this.matchCard);
     this.vsEl = this.matchCard.querySelector('.vs') as HTMLSpanElement;
     this.timerEl = this.matchCard.querySelector('.timer') as HTMLSpanElement;
-    this.pipsEl = this.matchCard.querySelector('.pips') as HTMLDivElement;
+    this.rndEl = this.matchCard.querySelector('.rnd') as HTMLSpanElement;
 
     this.juryStrip = document.createElement('div');
     this.juryStrip.className = 'jury-strip panel';
@@ -240,53 +238,43 @@ export class UI {
       this.cardWrap.style.display = 'flex';
       card.querySelector('button')?.addEventListener('click', () => this.onStart?.());
     } else if (p === 'intro') {
-      const r = battle.rival;
       card.innerHTML = `
-        <div class="kicker">Round robin · B-girls · Match ${battle.rivalIndex + 1} of 3</div>
-        <h2>Round ${battle.round + 1} — 60 seconds</h2>
-        <p class="scoreline">Raygun <span class="you">🇦🇺</span> vs ${r.name} ${r.flag} ${r.noc}</p>
-        <p>${r.signature}.</p>
-        <button class="go" type="button">Begin round</button>`;
+        <div class="kicker">Olympic debut · B-girls · one round decides all</div>
+        <h2>One round — 60 seconds. One and done.</h2>
+        <p class="scoreline">Raygun <span class="you">🇦🇺</span> vs the field
+          ${RIVALS.map((r) => `${r.name} ${r.flag}`).join(' · ')}</p>
+        <p>The three rivals dance the same round off-court and are scored from their
+        profiles; the nine judges watch yours live. At the buzzer: one vote per
+        judge, one placing.</p>
+        <button class="go" type="button">Take the floor</button>`;
       this.cardWrap.style.display = 'flex';
       card.querySelector('button')?.addEventListener('click', () => this.onBeginRound?.());
     } else if (p === 'verdict') {
-      const r = battle.rival;
+      const leader = battle.field[0];
       card.innerHTML = `
-        <div class="kicker">Verdict · Round ${battle.round + 1}</div>
+        <div class="kicker">Verdict · the only round</div>
         <div class="chips"></div>
-        <p class="scoreline">Raygun ${lastRound(battle).player} — ${r.name} ${lastRound(battle).rival}</p>
-        <button class="go" type="button">Continue</button>`;
+        <p class="scoreline">Raygun ${battle.roundVotes.filter((v) => v === 1).length} —
+          ${leader?.name ?? 'the field'} ${battle.roundVotes.filter((v) => v === -1).length}</p>
+        <button class="go" type="button">See the placing</button>`;
       this.cardWrap.style.display = 'flex';
       this.chipsEl = card.querySelector('.chips');
       card.querySelector('button')?.addEventListener('click', () => this.onAdvance?.());
     } else if (p === 'result') {
-      const r = battle.rival;
-      const wins = battle.matchWins;
-      const won = wins.player > wins.rival;
+      const won = battle.place === 1;
+      const podium = ['gold', 'silver', 'bronze', 'and last place'];
       const quotes = won
         ? ['An upset nobody planned for, in either direction.',
            'The head judge’s defence of originality, suddenly very relevant.']
         : ['“Don’t be afraid to be different, go out there and represent yourself.”',
            'The head judge later praised the kangaroo hop for its originality.'];
       card.innerHTML = `
-        <div class="kicker">Match complete</div>
-        <h2>Raygun ${wins.player} — ${wins.rival} ${r.name}</h2>
-        <p>${battle.matchRounds.map((m, i) => `R${i + 1}: ${m.player}–${m.rival}`).join(' · ')}</p>
+        <div class="kicker">Final placing · one round, one and done</div>
+        <h2>${ordinal(battle.place)} of ${battle.field.length} — ${podium[battle.place - 1] ?? ''}</h2>
+        <p>${battle.field
+          .map((f, i) => `${i + 1}. ${f.name} ${f.flag}`)
+          .join(' · ')}</p>
         <p class="quote">${quotes[won ? 0 : Math.floor(Math.random() * 2)]}</p>
-        ${statsHtml(battle)}
-        <button class="go" type="button">${
-          battle.rivalIndex >= 2 ? 'Finish the round robin' : `Next rival: ${nextRivalName(battle)}`
-        }</button>`;
-      this.cardWrap.style.display = 'flex';
-      card.querySelector('button')?.addEventListener('click', () => this.onAfterResult?.('rival'));
-    } else if (p === 'final') {
-      card.innerHTML = `
-        <div class="kicker">Round robin complete</div>
-        <h2>Last in the group</h2>
-        <p>Raygun finished the round robin on ${battle.totals.votes} vote${
-          battle.totals.votes === 1 ? '' : 's'
-        } from ${battle.totals.judgeVotes} judge-rounds across three battles.</p>
-        <p class="quote">Breaking made its Olympic debut, and the debut belongs to the kangaroo hop.</p>
         ${statsHtml(battle)}
         <button class="go" type="button">Dance again</button>`;
       this.cardWrap.style.display = 'flex';
@@ -311,25 +299,19 @@ export class UI {
         const c = chips[i];
         if (c === undefined) return;
         c.textContent = v === 1 ? 'RAYGUN' : v === -1 ? rivalName.toUpperCase() : '—';
-        c.classList.add(v === 1 ? 'you' : v === -1 ? 'rival' : '');
+        if (v !== 0) c.classList.add(v === 1 ? 'you' : 'rival');
       }, 350 + i * 260);
     });
   }
 
   updateHud(battle: Battle, beatPhase: number) {
     if (battle.phase !== 'dance') return;
-    const r = battle.rival;
-    this.vsEl.innerHTML = `<span class="you">RAYGUN 🇦🇺</span> vs ${r.name} ${r.flag}`;
+    this.vsEl.innerHTML = `<span class="you">RAYGUN 🇦🇺</span> vs the field ${RIVALS.map(
+      (r) => r.flag,
+    ).join('')}`;
     const left = Math.max(0, Math.ceil(ROUND_LENGTH - battle.roundClock));
-    this.timerEl.textContent = `0:${String(left).padStart(2, '0')}`;
-    this.pipsEl.replaceChildren();
-    for (let i = 0; i < 3; i++) {
-      const pip = document.createElement('i');
-      const m = battle.matchRounds[i];
-      if (m !== undefined) pip.className = m.player > m.rival ? 'win' : m.rival > m.player ? 'loss' : '';
-      else if (i === battle.round) pip.className = '';
-      this.pipsEl.append(pip);
-    }
+    this.timerEl.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+    this.rndEl.textContent = 'ONE ROUND · ONE AND DONE';
     this.beatEl.style.transform = `scale(${1 + Math.max(0, 1 - beatPhase * 3) * 0.9})`;
     const cols = this.juryStrip.querySelectorAll('.col .dot');
     cols.forEach((el, i) => {
@@ -350,14 +332,10 @@ export class UI {
   }
 }
 
-function lastRound(battle: Battle): { player: number; rival: number } {
-  const m = battle.matchRounds[battle.matchRounds.length - 1];
-  return m ?? { player: 0, rival: 0 };
-}
-
-function nextRivalName(battle: Battle): string {
-  const names = ['Logistx', 'Syssy', 'Nicka'];
-  return names[(battle.rivalIndex + 1) % 3] ?? 'the next rival';
+function ordinal(n: number): string {
+  const s = ['th', 'st', 'nd', 'rd'];
+  const v = n % 100;
+  return `${n}${s[(v - 20) % 10] ?? s[v] ?? s[0]}`;
 }
 
 function statsHtml(battle: Battle): string {
